@@ -16,6 +16,7 @@ use Illuminate\Cookie\Middleware\EncryptCookies;
 use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Facades\Vite;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 class AdminPanelProvider extends PanelProvider
@@ -30,6 +31,12 @@ class AdminPanelProvider extends PanelProvider
             ->colors(['primary' => Color::Amber])
             ->brandName('Autohimiki.kz')
             ->favicon(asset('favicon.ico'))
+            ->renderHook(
+                \Filament\View\PanelsRenderHook::STYLES_AFTER,
+                fn () => new \Illuminate\Support\HtmlString(
+                    '<link rel="stylesheet" href="' . Vite::asset('resources/css/app.css') . '">'
+                )
+            )
 
             // ── Авторизация ───────────────────────────────────────
             // Только пользователи с ролью admin или manager

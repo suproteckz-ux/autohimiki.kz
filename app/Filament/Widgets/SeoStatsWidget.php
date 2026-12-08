@@ -64,7 +64,7 @@ class SeoStatsWidget extends StatsOverviewWidget
 
             // Pages
             $pagesWithSeo = DB::table('seo_page_settings')
-                ->whereNotNull('seo_title')->where('seo_title', '!=', '')
+                ->whereNotNull('meta_title')->where('meta_title', '!=', '')
                 ->count();
 
             // AI errors

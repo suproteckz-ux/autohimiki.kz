@@ -56,7 +56,7 @@ class SeoGenerationService
             throw new \RuntimeException("Товар не найден: #{$productId}");
         }
 
-        $existing = SeoDraft::forEntity('product', (string) $productId);
+        $existing = SeoDraft::forEntity('product', (string) $productId)->orderByDesc('created_at')->first();
 
         if ($existing && $existing->status === 'published' && !$existing->ai_generated && !$overwritePublished) {
             throw new \RuntimeException("Товар #{$productId} имеет опубликованное SEO; передайте overwritePublished=true для перегенерации.");
@@ -311,7 +311,7 @@ class SeoGenerationService
         $result = $this->ai->generateCategorySeo($pageData);
 
         $page->update([
-            'draft_seo_title'        => $result['seo_title'],
+            'draft_meta_title'       => $result['seo_title'],
             'draft_meta_description' => $result['meta_description'],
             'draft_h1'               => $result['h1'],
             'draft_intro_text'       => $result['editorial_description'] ?? null,
@@ -330,7 +330,7 @@ class SeoGenerationService
      */
     public function publishProductDraft(int $productId, ?string $approvedBy = null): SeoDraft
     {
-        $draft = SeoDraft::forEntity('product', (string) $productId);
+        $draft = SeoDraft::forEntity('product', (string) $productId)->orderByDesc('created_at')->first();
 
         if (!$draft || !$draft->isComplete()) {
             throw new \RuntimeException("Нет полного AI-черновика для товара #{$productId}");
@@ -383,7 +383,7 @@ class SeoGenerationService
      */
     public function publishCategoryDraft(int $categoryId, ?string $approvedBy = null): SeoDraft
     {
-        $draft = SeoDraft::forEntity('category', (string) $categoryId);
+        $draft = SeoDraft::forEntity('category', (string) $categoryId)->orderByDesc('created_at')->first();
 
         if (!$draft || !$draft->isComplete()) {
             throw new \RuntimeException("Нет полного AI-черновика для категории #{$categoryId}");
@@ -436,16 +436,16 @@ class SeoGenerationService
     public function publishPageDraft(string $pageKey): void
     {
         $page = SeoPageSetting::find($pageKey);
-        if (!$page || empty($page->draft_seo_title)) {
+        if (!$page || empty($page->draft_meta_title)) {
             throw new \RuntimeException("Нет AI-черновика для страницы {$pageKey}");
         }
 
         $page->update([
-            'seo_title'              => $page->draft_seo_title,
+            'meta_title'             => $page->draft_meta_title,
             'meta_description'       => $page->draft_meta_description,
             'h1'                     => $page->draft_h1,
             'intro_text'             => $page->draft_intro_text,
-            'draft_seo_title'        => null,
+            'draft_meta_title'       => null,
             'draft_meta_description' => null,
             'draft_h1'               => null,
             'draft_intro_text'       => null,

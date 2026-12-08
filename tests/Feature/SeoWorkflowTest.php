@@ -92,7 +92,7 @@ class SeoWorkflowTest extends TestCase
         $seoGen = $this->app->make(SeoGenerationService::class);
         $seoGen->generateForProduct($id);
 
-        $draft = SeoDraft::forEntity('product', (string) $id);
+        $draft = SeoDraft::forEntity('product', (string) $id)->orderByDesc('created_at')->first();
         $this->assertEquals('draft', $draft->status);
 
         // products.meta_title must still be null — draft is not live

@@ -25,9 +25,9 @@ class SeoDraft extends Model
         'approved_at'           => 'datetime',
     ];
 
-    public static function forEntity(string $entityType, string $entityId): ?self
+    public static function forEntity(string $entityType, string $entityId): \Illuminate\Database\Eloquent\Builder
     {
-        return static::where('entity_type', $entityType)->where('entity_id', $entityId)->first();
+        return static::where('entity_type', $entityType)->where('entity_id', $entityId);
     }
 
     public function isComplete(): bool

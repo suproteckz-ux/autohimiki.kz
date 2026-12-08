@@ -37,8 +37,8 @@ class EditSeoPageSetting extends EditRecord
                     }
                 })
                 ->visible(function () {
-                    // Show if there is a pending draft in seo_drafts or legacy draft_seo_title
-                    if (!empty($this->record->draft_seo_title)) return true;
+                    // Show if there is a pending draft in seo_drafts or legacy draft_meta_title
+                    if (!empty($this->record->draft_meta_title)) return true;
                     return \App\Models\SeoDraft::forEntity('page', $this->record->page_key)
                         ->where('status', 'draft')
                         ->exists();

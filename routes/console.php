@@ -167,7 +167,7 @@ Schedule::call(function () {
 // ════════════════════════════════════════════════════════════════
 
 // ── GSC: ежедневный инкрементальный синк (02:00 UTC) ─────────
-Schedule::command('gsc:incremental-sync')
+Schedule::command('gsc:sync-incremental')
     ->dailyAt('02:00')
     ->name('seo:gsc-incremental-sync')
     ->withoutOverlapping(30)
@@ -175,11 +175,13 @@ Schedule::command('gsc:incremental-sync')
         Log::error('SEO: GSC инкрементальный синк завершился с ошибкой');
     });
 
-// ── SEO Автопилот: ежедневный цикл (03:00 UTC) ───────────────
-Schedule::command('queue:work', ['--queue=default', '--stop-when-empty'])
-    ->skip(function () {
-        return !\App\Models\AutopilotSetting::isEnabled();
-    });
+// ── Обработчик очереди (каждую минуту, всегда, shared-hosting safe) ──
+// Нужен для: SyncGscDataJob, GenerateAutopilotReportJob, RunAutopilotCycleJob
+// --stop-when-empty: выходит когда очередь пуста
+// --max-time=50: выходит через 50 с, чтобы не пересекаться со следующим cron-тиком
+Schedule::command('queue:work', ['--queue=default', '--stop-when-empty', '--max-time=50'])
+    ->everyMinute()
+    ->withoutOverlapping(2);
 
 // Автопилот запускается через очередь — ставим Job напрямую
 Schedule::call(function () {
@@ -193,11 +195,30 @@ Schedule::call(function () {
         Log::error('SEO: Автопилот — ежедневный цикл завершился с ошибкой');
     });
 
-// ── SEO Еженедельный ZIP-отчёт (воскресенье 03:30 UTC) ───────
+// ── SEO Еженедельный ZIP-отчёт (время берётся из настроек автопилота) ───
+// Запускается каждую минуту, но реально диспатчит только в нужный день/время.
 Schedule::call(function () {
     try {
         $setting = \App\Models\AutopilotSetting::first();
         if (!$setting || !$setting->weekly_report_enabled) return;
+
+        $schedDay  = $setting->weekly_report_day  ?? 'sunday';
+        $schedTime = $setting->weekly_report_time ?? '03:30';
+
+        $dayMap = [
+            'sunday'    => \Carbon\Carbon::SUNDAY,
+            'monday'    => \Carbon\Carbon::MONDAY,
+            'tuesday'   => \Carbon\Carbon::TUESDAY,
+            'wednesday' => \Carbon\Carbon::WEDNESDAY,
+            'thursday'  => \Carbon\Carbon::THURSDAY,
+            'friday'    => \Carbon\Carbon::FRIDAY,
+            'saturday'  => \Carbon\Carbon::SATURDAY,
+        ];
+        $targetDay = $dayMap[$schedDay] ?? \Carbon\Carbon::SUNDAY;
+        [$targetH, $targetM] = array_map('intval', explode(':', $schedTime . ':00'));
+
+        if (now()->dayOfWeek !== $targetDay) return;
+        if (now()->hour !== $targetH || now()->minute !== $targetM) return;
 
         $to   = now()->subDay()->toDateString();
         $from = now()->subDays(7)->toDateString();
@@ -207,7 +228,7 @@ Schedule::call(function () {
         Log::error('SEO: Ошибка запуска еженедельного отчёта: ' . $e->getMessage());
     }
 })
-    ->weekly()->sundays()->at('03:30')
+    ->everyMinute()
     ->name('seo:weekly-report')
     ->withoutOverlapping(60);
 

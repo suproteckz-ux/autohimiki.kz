@@ -43,7 +43,7 @@ class GenerateProductSeoJob implements ShouldQueue
             }
         }
 
-        $existing = SeoDraft::forEntity('product', (string) $this->productId);
+        $existing = SeoDraft::forEntity('product', (string) $this->productId)->orderByDesc('created_at')->first();
 
         // Skip products with COMPLETE published SEO when not forced
         if (!$this->overwritePublished && $existing?->status === 'published' && $existing->isComplete()) {

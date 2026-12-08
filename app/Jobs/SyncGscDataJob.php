@@ -32,12 +32,7 @@ class SyncGscDataJob implements ShouldQueue
         }
 
         if ($this->type === 'initial') {
-            $log = $sync->runPageStatsSync(
-                setting:  $setting,
-                months:   16,
-                pageSize: 1000,
-                resume:   true,
-            );
+            $log = $sync->runInitialSync($setting);
         } else {
             $log = $sync->runIncrementalSync($setting);
         }

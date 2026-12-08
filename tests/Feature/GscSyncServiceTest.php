@@ -798,12 +798,12 @@ PEM;
         $events = app(\Illuminate\Console\Scheduling\Schedule::class)->events();
         $found  = false;
         foreach ($events as $event) {
-            if (str_contains($event->command ?? '', 'gsc:incremental-sync')) {
+            if (str_contains($event->command ?? '', 'gsc:sync-incremental')) {
                 $found = true;
                 break;
             }
         }
-        $this->assertTrue($found, 'gsc:incremental-sync must be registered in the scheduler');
+        $this->assertTrue($found, 'gsc:sync-incremental must be registered in the scheduler');
     }
 
     // ─── Widget event listeners ──────────────────────────────────────────────

@@ -308,6 +308,7 @@ class GscSyncService
         try {
             $rows = $syncFn($dateFrom, $dateTo);
             $log->update(['status' => 'completed', 'rows_imported' => $rows, 'completed_at' => now()]);
+            $setting->update(['last_sync_at' => now()]);
         } catch (\Throwable $e) {
             Log::error("GSC {$type} sync failed", ['error' => $e->getMessage()]);
             $log->update(['status' => 'failed', 'error_message' => $e->getMessage(), 'completed_at' => now()]);

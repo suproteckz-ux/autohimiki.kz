@@ -49,7 +49,7 @@ class SeoPageSettingResource extends Resource
                         default    => $state,
                     }),
 
-                Tables\Columns\TextColumn::make('seo_title')
+                Tables\Columns\TextColumn::make('meta_title')
                     ->label('Meta Title')
                     ->limit(50)
                     ->placeholder('не задан'),
@@ -75,7 +75,7 @@ class SeoPageSettingResource extends Resource
         return $schema->components([
             Section::make('SEO настройки')
                 ->schema([
-                    TextInput::make('seo_title')
+                    TextInput::make('meta_title')
                         ->label('Meta Title')
                         ->maxLength(255)
                         ->helperText('Рекомендуется 50–70 символов.'),
@@ -113,8 +113,8 @@ class SeoPageSettingResource extends Resource
                                     ->exists();
                             }
 
-                            // Also check legacy draft_seo_title column if present on model
-                            if (!$hasDraft && !empty($record?->draft_seo_title)) {
+                            // Also check legacy draft_meta_title column if present on model
+                            if (!$hasDraft && !empty($record?->draft_meta_title)) {
                                 $hasDraft = true;
                             }
 
@@ -138,9 +138,9 @@ class SeoPageSettingResource extends Resource
 
                             if (!$draft) {
                                 // Fall back to legacy draft_* columns if present
-                                if (!empty($record->draft_seo_title)) {
+                                if (!empty($record->draft_meta_title)) {
                                     $rows = [
-                                        ['Черновик: Title',         $record->draft_seo_title ?? '—'],
+                                        ['Черновик: Title',         $record->draft_meta_title ?? '—'],
                                         ['Черновик: Meta description', $record->draft_meta_description ?? '—'],
                                         ['Черновик: H1',            $record->draft_h1 ?? '—'],
                                     ];
