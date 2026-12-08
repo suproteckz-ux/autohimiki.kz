@@ -3,16 +3,25 @@
 namespace App\Services\Gsc;
 
 use App\Models\GscSetting;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Thin wrapper around the Google Search Console Search Analytics API.
  * All requests use a service-account access token from GscAuthService.
+ *
+ * Retry policy (applies to all endpoints):
+ *   - cURL error 28 (ConnectTimeout / ReadTimeout): up to 3 attempts, exponential backoff
+ *   - HTTP 429 Too Many Requests: respects Retry-After header, up to 3 attempts
+ *   - HTTP 5xx Server Error: up to 3 attempts, exponential backoff
  */
 class GscApiClient
 {
-    private const BASE_URL = 'https://www.googleapis.com/webmasters/v3';
+    private const BASE_URL     = 'https://www.googleapis.com/webmasters/v3';
+    private const MAX_ATTEMPTS = 3;
+    private const BASE_DELAY   = 2; // seconds for first retry
 
     public function __construct(private GscAuthService $auth) {}
 
@@ -24,14 +33,17 @@ class GscApiClient
      */
     public function querySearchAnalytics(GscSetting $setting, array $payload): array
     {
-        $token    = $this->auth->getAccessToken($setting);
-        $siteUrl  = rawurlencode($setting->site_url);
+        $token   = $this->auth->getAccessToken($setting);
+        $siteUrl = rawurlencode($setting->site_url);
+        $url     = self::BASE_URL . "/sites/{$siteUrl}/searchAnalytics/query";
 
-        $response = Http::withToken($token)
-            ->timeout(30)
-            ->post(self::BASE_URL . "/sites/{$siteUrl}/searchAnalytics/query", $payload);
-
-        $this->assertSuccess($response, 'searchAnalytics/query');
+        $response = $this->requestWithRetry(
+            fn () => Http::withToken($token)
+                ->connectTimeout(10)
+                ->timeout(60)
+                ->post($url, $payload),
+            'searchAnalytics/query'
+        );
 
         return $response->json() ?? [];
     }
@@ -44,11 +56,13 @@ class GscApiClient
         $token   = $this->auth->getAccessToken($setting);
         $siteUrl = rawurlencode($setting->site_url);
 
-        $response = Http::withToken($token)
-            ->timeout(15)
-            ->get(self::BASE_URL . "/sites/{$siteUrl}/sitemaps");
-
-        $this->assertSuccess($response, 'sitemaps/list');
+        $response = $this->requestWithRetry(
+            fn () => Http::withToken($token)
+                ->connectTimeout(10)
+                ->timeout(15)
+                ->get(self::BASE_URL . "/sites/{$siteUrl}/sitemaps"),
+            'sitemaps/list'
+        );
 
         return $response->json('sitemap') ?? [];
     }
@@ -60,16 +74,73 @@ class GscApiClient
     {
         $token = $this->auth->getAccessToken($setting);
 
-        $response = Http::withToken($token)
-            ->timeout(15)
-            ->post('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
-                'inspectionUrl' => $pageUrl,
-                'siteUrl'       => $setting->site_url,
-            ]);
-
-        $this->assertSuccess($response, 'urlInspection/inspect');
+        $response = $this->requestWithRetry(
+            fn () => Http::withToken($token)
+                ->connectTimeout(10)
+                ->timeout(20)
+                ->post('https://searchconsole.googleapis.com/v1/urlInspection/index:inspect', [
+                    'inspectionUrl' => $pageUrl,
+                    'siteUrl'       => $setting->site_url,
+                ]),
+            'urlInspection/inspect'
+        );
 
         return $response->json('inspectionResult') ?? [];
+    }
+
+    /**
+     * Execute $fn() with retries on ConnectionException, HTTP 429, and HTTP 5xx.
+     * Uses exponential backoff (2 s, 4 s, 8 s). Respects Retry-After on 429.
+     * Throws on the last attempt.
+     */
+    private function requestWithRetry(callable $fn, string $endpoint): Response
+    {
+        $lastException = null;
+        $delay         = self::BASE_DELAY;
+
+        for ($attempt = 1; $attempt <= self::MAX_ATTEMPTS; $attempt++) {
+            try {
+                $response = $fn();
+
+                // HTTP 429 — rate limit
+                if ($response->status() === 429) {
+                    if ($attempt >= self::MAX_ATTEMPTS) {
+                        $this->assertSuccess($response, $endpoint);
+                    }
+                    $retryAfter = max(1, (int) ($response->header('Retry-After') ?: $delay));
+                    Log::warning("GSC API 429 on {$endpoint}, retry in {$retryAfter}s (attempt {$attempt})");
+                    sleep(min($retryAfter, 30));
+                    $delay *= 2;
+                    continue;
+                }
+
+                // HTTP 5xx — transient server error
+                if ($response->serverError()) {
+                    if ($attempt >= self::MAX_ATTEMPTS) {
+                        $this->assertSuccess($response, $endpoint);
+                    }
+                    Log::warning("GSC API {$response->status()} on {$endpoint}, retry in {$delay}s (attempt {$attempt})");
+                    sleep($delay);
+                    $delay *= 2;
+                    continue;
+                }
+
+                $this->assertSuccess($response, $endpoint);
+                return $response;
+
+            } catch (ConnectionException $e) {
+                // cURL error 28 (timeout) or other connection failure
+                $lastException = $e;
+                if ($attempt >= self::MAX_ATTEMPTS) {
+                    break;
+                }
+                Log::warning("GSC API connection error on {$endpoint}: {$e->getMessage()}, retry in {$delay}s (attempt {$attempt})");
+                sleep($delay);
+                $delay *= 2;
+            }
+        }
+
+        throw $lastException ?? new \RuntimeException("GSC API {$endpoint} failed after " . self::MAX_ATTEMPTS . " attempts");
     }
 
     private function assertSuccess(Response $response, string $endpoint): void

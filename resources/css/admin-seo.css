@@ -1,0 +1,4 @@
+/* Admin SEO module — Tailwind utility classes only.
+   NO @tailwind base → NO Preflight reset → Filament component styles stay intact.
+   Loaded via AdminPanelProvider::renderHook(STYLES_AFTER). */
+@tailwind utilities;

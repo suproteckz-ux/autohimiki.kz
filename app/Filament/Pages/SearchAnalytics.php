@@ -219,7 +219,14 @@ class SearchAnalytics extends Page
 
         $syncText = $lastSync
             ? Carbon::parse($lastSync->completed_at)->format('d.m.Y H:i')
-              . ' (' . ($lastSync->type === 'initial' ? 'полный' : 'инкрем.') . ')'
+              . ' (' . match ($lastSync->type) {
+                    'initial'     => 'полный',
+                    'incremental' => 'инкрем.',
+                    'page_stats'  => 'стр.↻',
+                    'query_stats' => 'зап.↻',
+                    'page_query'  => 'PQ↻',
+                    default       => $lastSync->type,
+                } . ')'
               . ', ' . number_format((int)$lastSync->rows_imported, 0, '.', ' ') . ' стр.'
             : 'нет данных';
 
@@ -590,7 +597,14 @@ HTML);
         }
 
         $mapped = $rows->map(fn ($r) => [
-            'type'     => $r->type === 'initial' ? 'Полный' : 'Инкрем.',
+            'type'     => match ($r->type) {
+                'initial'     => 'Полный',
+                'incremental' => 'Инкрем.',
+                'page_stats'  => 'Страницы ↻',
+                'query_stats' => 'Запросы ↻',
+                'page_query'  => 'Page×Query ↻',
+                default       => $r->type,
+            },
             'status'   => $r->status,
             'd_status' => $this->syncStatusBadge($r->status),
             'from'     => $r->date_from ?? '—',

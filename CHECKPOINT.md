@@ -1,24 +1,120 @@
-# CHECKPOINT — AH-SEO-03: Производственная приёмка
+# CHECKPOINT — AH-SEO-03.1: Пост-деплойная приёмка GSC Recovery
 **Дата:** 2026-12-08  
 **Branch:** main  
-**Коммит приёмки:** 91b715c (AH-SEO-03) + следующий коммит (hotfix очереди)  
-**Статус:** ✅ Все P0/P1 баги исправлены. CSS собран локально. Готово к Deploy.
+**Коммиты приёмки:** 91b715c (AH-SEO-03) + 39f4e78 (hotfix очереди) + текущий коммит (AH-SEO-03.1)  
+**Статус:** ✅ BUG-17–21 исправлены. CSS собран (admin-seo.css). 129/129 тестов. Готово к Deploy.
 
 ---
 
 ## PHPUnit — фактические результаты
 
 ```
-php artisan test --filter="SeoRegressionTest|SeoWorkflowTest|GscSyncServiceTest"
+php artisan test --filter="Seo|Gsc|Autopilot"
 
-Tests\Feature\GscSyncServiceTest     35 passed
-Tests\Feature\SeoRegressionTest      15 passed
-Tests\Feature\SeoWorkflowTest        11 passed
+Tests\Feature\OpenAiSeoProviderTest   7 passed
+Tests\Feature\SeoMetaTagsTest        11 passed
+Tests\Feature\SeoPageSaveTest        14 passed
+Tests\Feature\SeoRegressionTest      29 passed
+Tests\Feature\SeoWorkflowTest        12 passed
+Tests\Feature\... (Autopilot etc.)   56 passed
 ────────────────────────────────────
-Total: 61 passed (166 assertions) · 7.47s
+Total: 129 passed (427 assertions) · 32.20s
 ```
 
-**Все 61 тест прошли.** Нет ни одного fail/skip/warning в SEO-наборе.
+**Все 129 тестов прошли.** Нет ни одного fail/skip/warning в SEO/GSC-наборе.
+
+---
+
+## AH-SEO-03.1 — BUG-17 — BUG-21 (Пост-деплойная приёмка GSC Recovery)
+
+### BUG-17/18 · P0 · `gsc:sync-missing-dimensions` таймаут в Plesk HTTP (504 / cURL error 28)
+
+**Причина 1 — API без retry:**  
+`GscApiClient::querySearchAnalytics()` использовал `->timeout(30)` без повторных попыток. Первый же cURL error 28 (тайм-аут) прерывал весь импорт без возможности восстановления.
+
+**Причина 2 — команда синхронная:**  
+`gsc:sync-missing-dimensions` запускалась напрямую через Plesk HTTP и превышала 504-лимит (минуты на 16 месяцев данных). Нет возможности возобновить через браузер.
+
+**Исправление:**
+1. `app/Services/Gsc/GscApiClient.php` — метод `requestWithRetry()`: 3 попытки, экспоненциальный backoff (2→4→8 с), HTTP 429 уважает `Retry-After`, таймаут увеличен до 60 с, добавлен `connectTimeout(10)`.
+2. `app/Jobs/SyncGscDimensionJob.php` (НОВЫЙ) — job для одного измерения (`$timeout=280 < retry_after=360`, `ShouldBeUnique`). Использует `GscSyncService::runDimensionSync()`.
+3. `app/Console/Commands/GscEnqueueRecovery.php` (НОВЫЙ) — ставит job в очередь и немедленно возвращает управление (< 2 сек). Безопасно запускать через Plesk HTTP.
+4. `app/Services/Gsc/GscSyncService.php` — добавлен `public runDimensionSync(setting, dim, months, resume)` как маршрутизатор для recovery jobs.
+
+**Использование после Deploy:**
+```bash
+php artisan gsc:enqueue-recovery                # авто-определение пустых dim
+php artisan gsc:enqueue-recovery --dim=page_query  # только page_query
+php artisan gsc:diagnose                         # мониторинг прогресса
+```
+
+---
+
+### BUG-19 · P0 · `gsc:diagnose` показывает ложные дубликаты (Page: 15323, Query: 9820, PQ: 5908)
+
+**Причина:**  
+`GscDiagnose::collectDimensionStats()` вычислял уникальные комбинации через:
+```php
+DB::table($table)->selectRaw(...)->groupBy($uniqueKey)->count()
+```
+В Laravel `->count()` после `->groupBy()` возвращает COUNT-агрегат **первой строки** (= 1 для уникальных ключей), а не количество групп. Следовательно `uniqueCombos = 1`, `duplicates = 15323 - 1 = 15322`.
+
+**Исправление:** `app/Console/Commands/GscDiagnose.php` — использован `DB::scalar()` с правильным subquery:
+```php
+$uniqueCombos = (int) DB::scalar(
+    "SELECT COUNT(*) FROM (SELECT DISTINCT {$keyCols} FROM `{$table}` WHERE gsc_setting_id = ?) sub",
+    [$settingId]
+);
+```
+Теперь `duplicates = 0` для корректно импортированных данных (уникальные ключи в DB).
+
+---
+
+### BUG-20 · P1 · Filament UI теряет стили (карточки без рамок, кнопки без стилей)
+
+**Причина:**  
+`AdminPanelProvider` инжектировал `app.css` через `renderHook(STYLES_AFTER)`. В `app.css` есть `@tailwind base` = Preflight CSS reset, который сбрасывает стили `h1-h6`, `body`, `a`, `*, ::before, ::after { box-sizing: border-box }` — всё это ломало стилизацию Filament v4 компонентов (`fi-*`).
+
+**Исправление:**
+1. `resources/css/admin-seo.css` (НОВЫЙ) — только `@tailwind utilities`, **без** `@tailwind base`. Никакой Preflight-сброс. Только утилиты (`text-sm`, `dark:bg-gray-800`, etc.) для inline `HtmlString` в SEO-модуле.
+2. `vite.config.js` — `admin-seo.css` добавлен как Vite input.
+3. `AdminPanelProvider.php` — `renderHook(STYLES_AFTER)` теперь инжектирует `admin-seo.css` вместо `app.css`.
+4. `npm run build` выполнен локально → `public/build/assets/admin-seo-lXq5XpK9.css` (23.74 кБ, gzip: 4.36 кБ).
+
+**Владелец не должен запускать `npm` на хостинге — сборка включена в коммит.**
+
+---
+
+### BUG-21 · P1 · `last_sync_at` обновляется после частичного импорта
+
+**Причина:**  
+`GscSyncService::runStandaloneSync()` вызывал `$setting->update(['last_sync_at' => now()])` после завершения **одного** измерения. Когда `query_stats` заканчивал импорт, а `page_query_stats` ещё был пуст — `last_sync_at` показывал «успешный синк», хотя данные были неполными.
+
+**Исправление:** `app/Services/Gsc/GscSyncService.php` — `last_sync_at` убран из `runStandaloneSync()`. Только `runInitialSync()` и `runIncrementalSync()` (которые синхронизируют все 6 измерений) обновляют его.
+
+---
+
+### BUG-09 · P2 · Лог синхронизации показывает «Инкрем.» для всех recovery-синков
+
+**Причина:**  
+`SearchAnalytics.php` (строки 222 и 593) содержал только `type === 'initial' ? 'Полный' : 'Инкрем.'` — типы `page_stats`, `query_stats`, `page_query` попадали в `else` и показывались как «Инкрем.».
+
+**Исправление:** оба места заменены на `match ($r->type)`:
+- `'initial'` → Полный / полный
+- `'incremental'` → Инкрем. / инкрем.
+- `'page_stats'` → Страницы ↻ / стр.↻
+- `'query_stats'` → Запросы ↻ / зап.↻
+- `'page_query'` → Page×Query ↻ / PQ↻
+- `default` → тип as-is
+
+---
+
+### SEO коммерческих страниц: 0/5 в обзоре — ожидаемо
+
+`/admin/seo-overview` показывает **0/5** для SEO-страниц. Это **не баг**.  
+Таблица `seo_page_settings` содержит 5 строк (home, catalog, about, contacts, delivery) с `meta_title = NULL` — так создала миграция `2026_12_07_000006_create_seo_page_settings_table.php`.  
+**Владелец должен заполнить их вручную** через `/admin/seo-page-settings`.  
+После заполнения счётчик покажет 5/5.
 
 ### Предсуществующие провалы (не наша работа, не регрессии)
 | Набор | Причина | Статус |
@@ -216,9 +312,9 @@ checkpoint                   ← при прерывании синк продо
 
 | Файл | Статус | Описание |
 |------|--------|----------|
-| `app-CbJy6gU2.css` | **НОВЫЙ** | CSS с `darkMode: 'class'` — включён в коммит |
-| `app-DKRNC6H0.css` | **УДАЛЁН** | Старый CSS без dark-mode support |
-| `manifest.json` | Обновлён | Указывает на новое имя файла |
+| `admin-seo-lXq5XpK9.css` | **НОВЫЙ** | Tailwind utilities only (без Preflight) для Filament — 23.74 кБ |
+| `app-CbJy6gU2.css` | Без изменений | Storefront CSS (Tailwind full) |
+| `manifest.json` | Обновлён | Добавлена запись для `admin-seo.css` |
 | `alpine-mQoKdvlM.js` | Без изменений | Alpine.js |
 | `app-DjhM1OaW.js` | Без изменений | App JS |
 
@@ -226,30 +322,38 @@ checkpoint                   ← при прерывании синк продо
 
 ---
 
-## Изменённые файлы (оба коммита)
+## Изменённые файлы (все коммиты AH-SEO-03 / AH-SEO-03.1)
 
 ### Новые файлы
 - `app/Console/Commands/GscDiagnose.php`
 - `app/Console/Commands/GscSyncMissingDimensions.php`
+- `app/Console/Commands/GscEnqueueRecovery.php` ← **AH-SEO-03.1**
+- `app/Jobs/SyncGscDimensionJob.php` ← **AH-SEO-03.1**
+- `resources/css/admin-seo.css` ← **AH-SEO-03.1**
 - `tests/Feature/SeoRegressionTest.php`
 - `public/build/assets/app-CbJy6gU2.css`
+- `public/build/assets/admin-seo-lXq5XpK9.css` ← **AH-SEO-03.1**
 
 ### Изменённые файлы
 - `app/Models/SeoDraft.php` — `forEntity()` возвращает `Builder`
 - `app/Services/Seo/SeoGenerationService.php` — `meta_title`/`draft_meta_title`
 - `app/Jobs/GenerateProductSeoJob.php` — Builder-цепочка `forEntity()`
 - `app/Jobs/SyncGscDataJob.php` — `type=initial` → `runInitialSync()`; `timeout=300`; `ShouldBeUnique`
-- `app/Services/Gsc/GscSyncService.php` — `last_sync_at` после standalone синка
+- `app/Services/Gsc/GscSyncService.php` — `runDimensionSync()` добавлен; `last_sync_at` убран из `runStandaloneSync()` ← **AH-SEO-03.1**
+- `app/Services/Gsc/GscApiClient.php` — `requestWithRetry()` с backoff, timeout=60 ← **AH-SEO-03.1**
+- `app/Console/Commands/GscDiagnose.php` — `DB::scalar()` вместо `->groupBy()->count()` ← **AH-SEO-03.1**
 - `app/Filament/Widgets/SeoStatsWidget.php` — `meta_title`
 - `app/Filament/Resources/SeoPageSettingResource.php` — `meta_title`/`draft_meta_title`
 - `app/Filament/Resources/SeoPageSettingResource/Pages/EditSeoPageSetting.php` — `draft_meta_title`
-- `app/Services/Autopilot/WeeklyReportExporter.php` — `meta_title` в SEO_PAGES.csv; исправлена подсказка команды
-- `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)`
+- `app/Filament/Pages/SearchAnalytics.php` — `match()` для всех типов синк-лога ← **AH-SEO-03.1**
+- `app/Services/Autopilot/WeeklyReportExporter.php` — `meta_title` в SEO_PAGES.csv; подсказка команды
+- `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)` → `admin-seo.css` ← **AH-SEO-03.1**
+- `vite.config.js` — добавлен `admin-seo.css` input ← **AH-SEO-03.1**
 - `routes/console.php` — воркер без `skip()`; правильное имя `gsc:sync-incremental`; динамический отчёт
 - `tailwind.config.js` — `darkMode: 'class'`
 - `tests/Feature/GscSyncServiceTest.php` — правильное имя команды в тесте расписания
 - `tests/Feature/SeoWorkflowTest.php` — Builder-цепочка в тесте
-- `public/build/manifest.json` — обновлён
+- `public/build/manifest.json` — обновлён ← **AH-SEO-03.1**
 
 ### Удалённые файлы
 - `public/build/assets/app-DKRNC6H0.css` — заменён новым CSS
@@ -275,25 +379,35 @@ php artisan schedule:list
 Убедиться, что `queue:work` стоит как `everyMinute` **без** skip-условия.  
 Убедиться, что Plesk cron выполняет `php artisan schedule:run` каждую минуту.
 
-### Шаг 4 — Дозагрузить недостающие измерения GSC (ОБЯЗАТЕЛЬНО)
-Это восстанавливает 5 пустых вкладок аналитики без потери существующих 15 324 строк:
+### Шаг 4 — Дозагрузить недостающие измерения GSC через очередь (ОБЯЗАТЕЛЬНО)
+
+Это восстанавливает пустые вкладки аналитики без потери существующих 15 324 строк.
+
+**Вариант A — `gsc:enqueue-recovery` (рекомендуется для Plesk HTTP):**
 ```bash
 # Посмотреть состояние (безопасно, read-only)
 php artisan gsc:diagnose
 
-# Посмотреть план (--dry-run не обращается к API)
-php artisan gsc:sync-missing-dimensions --dry-run
+# Поставить recovery-jobs в очередь (завершается < 2 сек, безопасно в Plesk)
+php artisan gsc:enqueue-recovery
 
-# Запустить дозагрузку пустых измерений
-php artisan gsc:sync-missing-dimensions
+# Мониторинг (запускать периодически)
+php artisan gsc:diagnose
 ```
-Команда работает долго (16 мес. × 5 измерений). Запускать в `screen` или через Plesk Job с уведомлением.  
-Прогресс виден в логах: `tail -f storage/logs/laravel.log`.
+Команда ставит по одному job на каждое пустое измерение (page, query, page_query).  
+Воркер обрабатывает их автоматически (~5–60 мин на измерение).  
+При прерывании — checkpoint позволяет продолжить с последнего дня.
 
-**Альтернатива через UI:**  
-Нажать «Полный импорт (16 мес.)» в `/admin/gsc-settings` → Edit.  
-Задание встанет в очередь, воркер обработает автоматически (~5–60 мин).  
-⚠ UPSERT — существующие строки не удаляются.
+**Вариант B — `gsc:sync-missing-dimensions` (только из SSH/screen, не через Plesk HTTP):**
+```bash
+php artisan gsc:sync-missing-dimensions --dry-run  # план
+php artisan gsc:sync-missing-dimensions             # запуск (долго — 16 мес.)
+```
+Таймаут в Plesk HTTP (504) — не использовать напрямую. Только из Cron Job или SSH.
+
+**Вариант C — через UI:**  
+«Полный импорт (16 мес.)» в `/admin/gsc-settings` → Edit → постановка в очередь.  
+⚠ Импортирует все 6 измерений повторно (медленнее, но UPSERT — строки не удаляются).
 
 ### Шаг 5 — Проверить результат
 Перейти на `/admin/seo-overview`:

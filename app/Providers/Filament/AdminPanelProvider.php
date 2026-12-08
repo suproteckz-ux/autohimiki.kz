@@ -34,7 +34,7 @@ class AdminPanelProvider extends PanelProvider
             ->renderHook(
                 \Filament\View\PanelsRenderHook::STYLES_AFTER,
                 fn () => new \Illuminate\Support\HtmlString(
-                    '<link rel="stylesheet" href="' . Vite::asset('resources/css/app.css') . '">'
+                    '<link rel="stylesheet" href="' . Vite::asset('resources/css/admin-seo.css') . '">'
                 )
             )
 

@@ -62,6 +62,27 @@ class GscSyncService
      * @param bool     $resume    When true, resumes from the last saved checkpoint
      * @param callable $progress  fn(string $date, int $daySaved, int $totalSaved, int $peakMem): void
      */
+    /**
+     * Route a single named dimension to the appropriate standalone sync method.
+     * Used by SyncGscDimensionJob to run per-dimension recovery jobs from the queue.
+     *
+     * Supported dims: page, query, page_query.
+     * daily/country/device require a full sync (runInitialSync) and return null.
+     */
+    public function runDimensionSync(
+        GscSetting $setting,
+        string     $dim,
+        int        $months = self::GSC_MAX_MONTHS,
+        bool       $resume = true,
+    ): ?GscSyncLog {
+        return match ($dim) {
+            'page'       => $this->runPageStatsSync($setting, $months, self::PQ_PAGE_SIZE, $resume),
+            'query'      => $this->runQueryStatsSync($setting, $months, self::PQ_PAGE_SIZE, $resume),
+            'page_query' => $this->runPageQuerySync($setting, $months, self::PQ_PAGE_SIZE, $resume),
+            default      => null,
+        };
+    }
+
     public function runPageQuerySync(
         GscSetting $setting,
         int $months = self::GSC_MAX_MONTHS,
@@ -308,7 +329,8 @@ class GscSyncService
         try {
             $rows = $syncFn($dateFrom, $dateTo);
             $log->update(['status' => 'completed', 'rows_imported' => $rows, 'completed_at' => now()]);
-            $setting->update(['last_sync_at' => now()]);
+            // last_sync_at is NOT updated here — standalone dimension syncs are partial.
+            // Only runInitialSync / runIncrementalSync (which sync all 6 dimensions) update it.
         } catch (\Throwable $e) {
             Log::error("GSC {$type} sync failed", ['error' => $e->getMessage()]);
             $log->update(['status' => 'failed', 'error_message' => $e->getMessage(), 'completed_at' => now()]);

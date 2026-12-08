@@ -105,13 +105,16 @@ class GscDiagnose extends Command
                     ->where('date', '>=', $cutoff28)
                     ->count();
 
-                // Duplicate count: total - unique key combinations
-                $uniqueKey = $cfg['unique_key'];
-                $uniqueCombos = DB::table($table)
-                    ->where('gsc_setting_id', $settingId)
-                    ->selectRaw(implode(', ', $uniqueKey))
-                    ->groupBy($uniqueKey)
-                    ->count();
+                // Duplicate count: total - unique key combinations.
+                // DB::scalar with subquery avoids the Laravel ->count() bug where
+                // ->selectRaw()->groupBy()->count() returns the aggregate from the
+                // first group (1) instead of the number of groups.
+                $uniqueKey  = $cfg['unique_key'];
+                $keyCols    = implode(', ', array_map(fn ($c) => "`{$c}`", $uniqueKey));
+                $uniqueCombos = (int) DB::scalar(
+                    "SELECT COUNT(*) FROM (SELECT DISTINCT {$keyCols} FROM `{$table}` WHERE gsc_setting_id = ?) sub",
+                    [$settingId]
+                );
                 $duplicates = max(0, $total - $uniqueCombos);
 
                 $status = $this->assessStatus($name, $total, $uniqueDates, $last28);

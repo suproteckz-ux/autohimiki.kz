@@ -3,6 +3,11 @@
     "file": "assets/alpine-mQoKdvlM.js",
     "name": "alpine"
   },
+  "resources/css/admin-seo.css": {
+    "file": "assets/admin-seo-lXq5XpK9.css",
+    "src": "resources/css/admin-seo.css",
+    "isEntry": true
+  },
   "resources/css/app.css": {
     "file": "assets/app-CbJy6gU2.css",
     "src": "resources/css/app.css",
