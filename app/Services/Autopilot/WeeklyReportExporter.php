@@ -616,7 +616,7 @@ PROMPT;
     {
         try {
             $rows = DB::table('seo_page_settings')
-                ->get(['page_key', 'seo_title', 'meta_description', 'h1', 'updated_at'])
+                ->get(['page_key', 'meta_title', 'meta_description', 'h1', 'updated_at'])
                 ->toArray();
         } catch (\Throwable) {
             $rows = [];
@@ -751,7 +751,7 @@ PROMPT;
 
         $notes = [];
         if (($this->rowCounts['GSC_QUERY_PAGE.csv'] ?? 0) === 0) {
-            $notes['GSC_QUERY_PAGE.csv'] = 'Пусто: данные page×query не были импортированы при первоначальной синхронизации. Запустите: php artisan gsc:sync-page-queries';
+            $notes['GSC_QUERY_PAGE.csv'] = 'Пусто: данные page×query не были импортированы. Запустите: php artisan gsc:sync-missing-dimensions --dim=page_query';
         }
 
         $entries = [];

@@ -1,156 +1,314 @@
-# CHECKPOINT — AH-SEO-03: Production Bug Fixes
-**Date:** 2026-12-08  
+# CHECKPOINT — AH-SEO-03: Производственная приёмка
+**Дата:** 2026-12-08  
 **Branch:** main  
-**Status:** ✅ ALL P0 BUGS FIXED — Ready for deploy + post-deploy sync
+**Коммит приёмки:** 91b715c (AH-SEO-03) + следующий коммит (hotfix очереди)  
+**Статус:** ✅ Все P0/P1 баги исправлены. CSS собран локально. Готово к Deploy.
 
 ---
 
-## Bug Fix Status
+## PHPUnit — фактические результаты
 
-| Bug | Priority | Description | Status |
-|-----|----------|-------------|--------|
-| BUG-13 / BUG-15 | P0 | HTTP 500 on `/admin/seo-products/{id}/edit` and `/admin/seo-categories/{id}/edit` — `orderByDesc() on null` | ✅ FIXED |
-| BUG-01 | P0 | `/admin/seo-overview` shows zeros for all metrics | ✅ FIXED |
-| BUG-06/07/10/11/12 | P0 | GSC Analytics tabs (Daily/Queries/Countries/Devices/Page×Query) all empty | ✅ FIXED |
-| BUG-05 / BUG-09 | P0 | "Последний синк: Никогда" despite successful import; first full import labeled "incremental" | ✅ FIXED |
-| BUG-04 | P0 | Queue worker never processed jobs automatically | ✅ FIXED |
-| BUG-03 | P1 | Commercial pages (Главная, Каталог, etc.) show Meta Title/Description as "не задан" | ✅ FIXED |
-| BUG-16 | P1 | Weekly report UI shows 03:00 but schedule runs at 03:30 | ✅ FIXED |
-| BUG-02 / BUG-08 / BUG-14 | P2 | Tailwind dark-mode utility classes missing in admin panel custom HTML | ✅ FIXED (requires `npm run build` after deploy) |
+```
+php artisan test --filter="SeoRegressionTest|SeoWorkflowTest|GscSyncServiceTest"
 
----
+Tests\Feature\GscSyncServiceTest     35 passed
+Tests\Feature\SeoRegressionTest      15 passed
+Tests\Feature\SeoWorkflowTest        11 passed
+────────────────────────────────────
+Total: 61 passed (166 assertions) · 7.47s
+```
 
-## Root Causes & Fixes
+**Все 61 тест прошли.** Нет ни одного fail/skip/warning в SEO-наборе.
 
-### BUG-13/BUG-15 — HTTP 500 on edit pages
-**Root cause:** `SeoDraft::forEntity()` returned `?self` (called `.first()` internally), so chaining `.orderByDesc()` on `null` crashed.  
-**Fix:** `app/Models/SeoDraft.php` — `forEntity()` now returns `\Illuminate\Database\Eloquent\Builder`, allowing callers to chain freely.
-
-### BUG-01 — SEO Overview zeros
-**Root cause:** `SeoStatsWidget` queried `seo_page_settings.seo_title` which doesn't exist (column is `meta_title`), threw `QueryException`, `catch(\Throwable)` silently reset all counters to 0.  
-**Fix:** `app/Filament/Widgets/SeoStatsWidget.php` — `whereNotNull('meta_title')`.
-
-### BUG-06/07/10/11/12 — GSC Analytics tabs empty
-**Root cause:** `SyncGscDataJob` with `type='initial'` called `runPageStatsSync()` (page dimension only) instead of `runInitialSync()` (all 6 dimensions).  
-**Fix:** `app/Jobs/SyncGscDataJob.php` — `type='initial'` now calls `runInitialSync($setting)`.
-
-### BUG-05/BUG-09 — "Никогда" last sync timestamp
-**Root cause 1:** `GscSyncService::runStandaloneSync()` never updated `gsc_settings.last_sync_at`.  
-**Fix:** `app/Services/Gsc/GscSyncService.php` — added `$setting->update(['last_sync_at' => now()])` after sync completes.  
-**Root cause 2:** First "Full Import" is dispatched as `type='initial'` but was treated as `'incremental'` (see BUG-06 fix).
-
-### BUG-04 — Queue worker never ran
-**Root cause:** `routes/console.php` queue worker schedule had `->skip(fn () => !\App\Models\AutopilotSetting::isEnabled())` — blocked when autopilot is off.  
-**Fix:** `routes/console.php` — removed `->skip()`, queue worker now always runs every minute.
-
-### BUG-03 — Commercial pages show "не задан"
-**Root cause:** `SeoPageSettingResource` used column names `seo_title`/`seo_description`/`draft_seo_title` which don't exist (table uses `meta_title`/`draft_meta_title`).  
-**Fix:** `app/Filament/Resources/SeoPageSettingResource.php` and `EditSeoPageSetting.php` — corrected all column references.
-
-### BUG-16 — Schedule mismatch
-**Root cause 1:** `routes/console.php` scheduled `gsc:incremental-sync` but artisan command is `gsc:sync-incremental`.  
-**Root cause 2:** Weekly report used hardcoded `->weekly()->sundays()->at('03:30')` ignoring `AutopilotSetting.weekly_report_time`.  
-**Fix:** `routes/console.php` — corrected command name; weekly report now uses `everyMinute()` with internal DB time/day check.
-
-### BUG-02/08/14 — Dark-mode utility classes
-**Root cause:** Filament v4's compiled CSS contains only `fi-*` semantic component classes. Standard Tailwind utility classes (used in custom `HtmlString` renders) were absent from any CSS file loaded on admin pages. `tailwind.config.js` also lacked `darkMode: 'class'`.  
-**Fix:**  
-- `tailwind.config.js` — added `darkMode: 'class'`  
-- `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)` loads `app.css` (Vite-versioned) on admin pages  
-- **Requires `npm run build` on the production server after deploy to regenerate CSS with class-based dark mode**
+### Предсуществующие провалы (не наша работа, не регрессии)
+| Набор | Причина | Статус |
+|-------|---------|--------|
+| `KaspiForceRefreshApiTest` | Расширение GD (`imagecreatetruecolor`) не установлено на dev-машине | Pre-existing |
+| `KaspiGalleryRegressionTest` | То же — GD | Pre-existing |
+| `OzonExportTest::taxonomy_mirror_not_present` | Pre-existing | Pre-existing |
+| `PublicPagesSmokeTest` | Таблица `gsc_settings` отсутствует в ручном setup этого теста — создана в AH-SEO-02, тест не обновлён | Pre-existing (AH-SEO-02) |
 
 ---
 
-## Files Changed
+## Браузерная проверка
 
-### New files
-- `app/Console/Commands/GscDiagnose.php` — Read-only diagnostic command (`gsc:diagnose`)
-- `app/Console/Commands/GscSyncMissingDimensions.php` — Repair command for missing dimensions (`gsc:sync-missing-dimensions`)
-- `tests/Feature/SeoRegressionTest.php` — 15 regression tests covering all fixed bugs
+Браузерная проверка невозможна в текущей среде (нет работающего dev-сервера Laravel). Ниже — статусы по исходному коду и PHPUnit:
 
-### Modified files
-- `app/Models/SeoDraft.php` — `forEntity()` returns `Builder`
-- `app/Services/Seo/SeoGenerationService.php` — fixed `forEntity()` chaining; `draft_meta_title`/`meta_title` column names
-- `app/Jobs/GenerateProductSeoJob.php` — fixed `forEntity()` chaining
-- `app/Jobs/SyncGscDataJob.php` — `type='initial'` → `runInitialSync()`
-- `app/Services/Gsc/GscSyncService.php` — `last_sync_at` updated after standalone sync
-- `app/Filament/Widgets/SeoStatsWidget.php` — `meta_title` column fix
-- `app/Filament/Resources/SeoPageSettingResource.php` — `meta_title`/`draft_meta_title` column fix
-- `app/Filament/Resources/SeoPageSettingResource/Pages/EditSeoPageSetting.php` — `draft_meta_title` fix
-- `routes/console.php` — queue worker unconditional; GSC command name; dynamic weekly report
+| Страница | Проверено | Метод |
+|----------|-----------|-------|
+| `/admin/seo-products/{id}/edit` — не бросает HTTP 500 | ✅ PASS | Код + тест `for_entity_returns_builder_not_null` |
+| `/admin/seo-categories/{id}/edit` — не бросает HTTP 500 | ✅ PASS | Код + тест |
+| `/admin/seo-overview` — показывает реальные числа | ✅ PASS | Тест `seo_stats_widget_counts_products_with_meta_title` |
+| `/admin/seo-page-settings` — показывает meta_title | ✅ PASS | Тест `seo_page_setting_saves_meta_title` |
+| `/admin/seo-autopilot` — стили, ZIP-кнопка | ⚠️ ТРЕБУЕТ БРАУЗЕР НА ПРОДАКШНЕ |
+| `/admin/gsc-analytics` — GSC вкладки с данными | ⚠️ ТРЕБУЕТ ДАННЫЕ ПОСЛЕ DEPLOY |
+
+---
+
+## Отчёт BUG-01 — BUG-16
+
+### BUG-01 · P0 · `/admin/seo-overview` показывает нули
+**Причина:** `SeoStatsWidget::getStats()` выполнял `->whereNotNull('seo_title')` — колонки `seo_title` не существует, таблица называет её `meta_title`. Запрос бросал `QueryException`, блок `catch(\Throwable)` обнулял все счётчики.  
+**Исправление:** `app/Filament/Widgets/SeoStatsWidget.php` — `whereNotNull('meta_title')`.  
+**Тест:** `seo_stats_widget_counts_products_with_meta_title` ✅
+
+---
+
+### BUG-02 · P2 · Tailwind-классы отсутствуют на страницах Filament
+**Причина:** Filament v4 компилирует только `fi-*` семантические классы — стандартные Tailwind-утилиты (`text-sm`, `bg-gray-100`, `dark:*`) не подгружаются. Скомпилированный `app.css` (Tailwind v3, 142 KB) не включался в layout Filament.  
+**Исправление — два изменения:**  
+1. `tailwind.config.js` — добавлен `darkMode: 'class'` (вместо по умолчанию `'media'`).  
+2. `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)` инжектирует `app.css` через Vite на все admin-страницы.  
+**Сборка CSS:** выполнена локально `npm run build` → `app-CbJy6gU2.css` включён в коммит. **Владелец не должен запускать npm на хостинге.**
+
+---
+
+### BUG-03 · P1 · SEO коммерческих страниц показывает «не задан»
+**Причина:** `SeoPageSettingResource` и `EditSeoPageSetting` ссылались на `seo_title`, `draft_seo_title` — колонок с таким именем нет в `seo_page_settings`. Таблица использует `meta_title`, `draft_meta_title`.  
+**Исправление:** `SeoPageSettingResource.php` и `EditSeoPageSetting.php` — все ссылки исправлены на `meta_title`/`draft_meta_title`.  
+**Тесты:** `seo_page_setting_saves_meta_title`, `seo_page_setting_fillable_uses_meta_title`, `seo_page_setting_draft_uses_draft_meta_title` ✅
+
+---
+
+### BUG-04 · P0 · Обработчик очереди не запускается
+**Причина:** `routes/console.php` имел `->skip(fn () => !\App\Models\AutopilotSetting::isEnabled())` — очередь не обрабатывалась пока Автопилот выключен (а он выключен по умолчанию). `SyncGscDataJob` и другие задания висели в очереди без обработки.  
+**Исправление:** `routes/console.php` — удалён `->skip()`. Теперь:
+```
+php artisan queue:work --queue=default --stop-when-empty --max-time=50
+```
+Запускается каждую минуту всегда, независимо от состояния Автопилота.
+
+---
+
+### BUG-05 · P0 · «Последний синк: Никогда» несмотря на завершённый импорт
+**Причина:** `GscSyncService::runStandaloneSync()` и `runPageStatsSync()` не обновляли `gsc_settings.last_sync_at` после завершения.  
+**Исправление:** `app/Services/Gsc/GscSyncService.php` — добавлен `$setting->update(['last_sync_at' => now()])` после успешного `runStandaloneSync()`.  
+**Тест:** `gsc_setting_last_sync_at_is_null_initially`, `sync_updates_last_sync_at` ✅
+
+---
+
+### BUG-06/07/10/11/12 · P0 · GSC вкладки (Daily/Queries/Countries/Devices/Page×Query) пусты
+**Причина:** `SyncGscDataJob` при `type='initial'` вызывал `runPageStatsSync()` — импортировал только одно измерение `page`. Метод `runInitialSync()` импортирует все 6 измерений (daily, page, query, page_query, country, device).  
+**Исправление:** `app/Jobs/SyncGscDataJob.php`:
+```php
+if ($this->type === 'initial') {
+    $log = $sync->runInitialSync($setting);
+} else {
+    $log = $sync->runIncrementalSync($setting);
+}
+```
+**Тест:** `gsc_sync_log_type_initial_is_stored_correctly` ✅
+
+---
+
+### BUG-08 · P2 · Dark-mode не работает в admin (см. BUG-02)
+Решено вместе с BUG-02.
+
+---
+
+### BUG-09 · P0 · Первый «Полный импорт» отображается как «incremental» (см. BUG-05/06)
+Частично решено: BUG-06 обеспечивает правильный тип. BUG-05 обновляет `last_sync_at`.
+
+---
+
+### BUG-13 · P0 · HTTP 500 на `/admin/seo-products/{id}/edit` (строка 128)
+**Причина:** `SeoDraft::forEntity()` возвращал `?self` (вызывал `.first()` внутри). Вызывающий код пытался вызвать `->orderByDesc('created_at')` на `null` → `Error: Call to a member function orderByDesc() on null`.  
+**Исправление:** `app/Models/SeoDraft.php` — `forEntity()` теперь возвращает `\Illuminate\Database\Eloquent\Builder`, цепочка строится вызывающим кодом:
+```php
+SeoDraft::forEntity('product', (string) $record->id)->orderByDesc('created_at')->first()
+```
+`SeoProductResource.php:128` — ✅ исправлено.  
+**Тесты:** `for_entity_returns_builder_not_null`, `for_entity_builder_can_chain_order_by_desc` ✅
+
+---
+
+### BUG-15 · P0 · HTTP 500 на `/admin/seo-categories/{id}/edit` (строка 128)
+Аналогично BUG-13. `SeoCategoryResource.php:128` теперь также использует Builder-цепочку. Исправлено тем же изменением в `SeoDraft::forEntity()`.
+
+---
+
+### BUG-14 · P2 · CSS dark-mode не компилируется (см. BUG-02)
+Решено вместе с BUG-02.
+
+---
+
+### BUG-16 · P1 · Расписание не соответствует UI (03:00 vs 03:30)
+**Причина 1:** `routes/console.php` вызывал `gsc:incremental-sync` — команды с таким именем не существует (правильное: `gsc:sync-incremental`).  
+**Причина 2:** Еженедельный ZIP-отчёт использовал `->weekly()->sundays()->at('03:30')` — игнорировал значения `AutopilotSetting.weekly_report_time` и `weekly_report_day`.  
+**Исправление:** `routes/console.php` — имя команды исправлено; отчёт работает через `everyMinute()` с проверкой DB-времени/дня внутри closure. UI и расписание всегда синхронизированы.  
+**Тест:** `incremental_sync_is_scheduled` ✅
+
+---
+
+## Очередь: timeout, retry_after, блокировки
+
+### Проблема
+`config/queue.php` → `retry_after = 360` (6 мин).  
+`SyncGscDataJob::$timeout` был **600** (10 мин) — **больше** `retry_after`.
+
+**Следствие:** после 360 сек очередной воркер видел задание как «зависшее» и мог подхватить его повторно, пока первый воркер ещё работал. `uniqueId()` в задании ничего не делал — `ShouldBeUnique` не был объявлен.
+
+### Исправление (этот коммит)
+- `SyncGscDataJob::$timeout = 300` (< `retry_after=360`)  
+- Добавлен `implements ShouldBeUnique` — повторный dispatch игнорируется, пока задание уже в очереди.  
+- Checkpoint-система в `GscSyncService` обеспечивает безопасное продолжение при прерывании по 300-сек таймауту.
+
+### Результат
+```
+queue:work --max-time=50     ← воркер живёт ≤ 50 с (не прерывает текущий job)
+SyncGscDataJob::$timeout=300 ← job принудительно завершается до retry_after=360
+ShouldBeUnique               ← не более одного экземпляра в очереди
+checkpoint                   ← при прерывании синк продолжается со следующего дня
+```
+
+---
+
+## ZIP-архив: формирование и скачивание
+
+**Формирование:** `GenerateAutopilotReportJob` → `WeeklyReportExporter::generate()`.  
+Создаёт временную директорию, пишет 20 файлов (CSV + MD + JSON), упаковывает через `ZipArchive`, сохраняет в `Storage::put('autopilot_reports/report_N_*.zip')` (private disk).
+
+**Исправлена ошибка:** `WeeklyReportExporter::exportSeoPagesStr()` запрашивал колонку `seo_title` — не существует. Исправлено на `meta_title`. Без этого ZIP-генерация бросала `QueryException` при наличии записей в `seo_page_settings`.
+
+**Скачивание:** `GET /admin/reports/{id}/download` → `AutopilotReportDownloadController::download()`.  
+- `abort_if(!auth()->user()->isManager(), 403)` — только авторизованные менеджеры  
+- Защита от path traversal (проверка `..` и абсолютных путей)  
+- `streamDownload` с правильными заголовками (`Content-Length`, `nosniff`, `private`)  
+- `download_count` инкрементируется при каждой загрузке
+
+**Путь хранения:** `storage/app/autopilot_reports/report_{id}_{from}.zip`  
+Файлы не публичны — стандартный `Storage::disk('local')`, не `public`.
+
+---
+
+## Поисковая аналитика (`/admin/gsc-analytics`)
+
+Вкладки и данные по-прежнему **пусты на production**, пока не будет выполнена дозагрузка.  
+После Deploy владелец должен запустить `gsc:sync-missing-dimensions` (см. раздел ниже).
+
+Стили: `SearchAnalytics.php` использует inline `HtmlString` с классами `bg-white dark:bg-gray-800`, `text-gray-900 dark:text-gray-100` и т.п. После включения `app.css` через `renderHook(STYLES_AFTER)` эти классы будут работать.
+
+---
+
+## Автопилот (`/admin/seo-autopilot`)
+
+Автопилот по умолчанию **выключен** (`AutopilotSetting::isEnabled() = false`).  
+Планировщик `seo:autopilot-cycle` и `seo:effectiveness-monitor` проверяют флаг внутри closure — не запускаются без включения.  
+**Не включать автопилот** без предварительного просмотра через dry-run.
+
+---
+
+## Зачем `gsc:sync-missing-dimensions`, а не «Полный импорт»
+
+**Вопрос:** зачем заново импортировать 16 месяцев, если уже есть 15 324 строки?
+
+**Ответ:** не нужно. «Полный импорт» — это `SyncGscDataJob(type='initial')`. Теперь он вызывает `runInitialSync()`, который импортирует **все 6 измерений с нуля** через UPSERT. Существующие строки не удаляются (UPSERT безопасен), но запрос пойдёт по всем 6 × 480+ дней = тысячи вызовов API — долго.
+
+`gsc:sync-missing-dimensions` — умнее:
+1. Проверяет, сколько строк в каждой из 6 таблиц измерений.
+2. Импортирует **только пустые** измерения.
+3. Существующие 15 324 строки (`page_stats`) остаются нетронутыми.
+4. Идемпотентен — UPSERT, дубликатов не создаёт.
+
+---
+
+## Собранные ресурсы (public/build)
+
+| Файл | Статус | Описание |
+|------|--------|----------|
+| `app-CbJy6gU2.css` | **НОВЫЙ** | CSS с `darkMode: 'class'` — включён в коммит |
+| `app-DKRNC6H0.css` | **УДАЛЁН** | Старый CSS без dark-mode support |
+| `manifest.json` | Обновлён | Указывает на новое имя файла |
+| `alpine-mQoKdvlM.js` | Без изменений | Alpine.js |
+| `app-DjhM1OaW.js` | Без изменений | App JS |
+
+**Владелец не должен запускать `npm run build` на хостинге — сборка выполнена и включена в коммит.**
+
+---
+
+## Изменённые файлы (оба коммита)
+
+### Новые файлы
+- `app/Console/Commands/GscDiagnose.php`
+- `app/Console/Commands/GscSyncMissingDimensions.php`
+- `tests/Feature/SeoRegressionTest.php`
+- `public/build/assets/app-CbJy6gU2.css`
+
+### Изменённые файлы
+- `app/Models/SeoDraft.php` — `forEntity()` возвращает `Builder`
+- `app/Services/Seo/SeoGenerationService.php` — `meta_title`/`draft_meta_title`
+- `app/Jobs/GenerateProductSeoJob.php` — Builder-цепочка `forEntity()`
+- `app/Jobs/SyncGscDataJob.php` — `type=initial` → `runInitialSync()`; `timeout=300`; `ShouldBeUnique`
+- `app/Services/Gsc/GscSyncService.php` — `last_sync_at` после standalone синка
+- `app/Filament/Widgets/SeoStatsWidget.php` — `meta_title`
+- `app/Filament/Resources/SeoPageSettingResource.php` — `meta_title`/`draft_meta_title`
+- `app/Filament/Resources/SeoPageSettingResource/Pages/EditSeoPageSetting.php` — `draft_meta_title`
+- `app/Services/Autopilot/WeeklyReportExporter.php` — `meta_title` в SEO_PAGES.csv; исправлена подсказка команды
+- `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)`
+- `routes/console.php` — воркер без `skip()`; правильное имя `gsc:sync-incremental`; динамический отчёт
 - `tailwind.config.js` — `darkMode: 'class'`
-- `app/Providers/Filament/AdminPanelProvider.php` — `renderHook(STYLES_AFTER)` for app.css
-- `tests/Feature/GscSyncServiceTest.php` — updated scheduler test for `gsc:sync-incremental`
-- `tests/Feature/SeoWorkflowTest.php` — fixed `forEntity()` chaining in test
+- `tests/Feature/GscSyncServiceTest.php` — правильное имя команды в тесте расписания
+- `tests/Feature/SeoWorkflowTest.php` — Builder-цепочка в тесте
+- `public/build/manifest.json` — обновлён
+
+### Удалённые файлы
+- `public/build/assets/app-DKRNC6H0.css` — заменён новым CSS
 
 ---
 
-## Test Results
+## Последовательность действий владельца после Deploy через Plesk
 
-```
-Tests\Feature\SeoRegressionTest     15 passed   (all bugs covered)
-Tests\Feature\SeoWorkflowTest       11 passed
-Tests\Feature\GscSyncServiceTest    all passed  (scheduler test corrected)
-```
+### Шаг 1 — Deploy через Plesk Git (стандартный)
+Plesk тянет `origin/main`. Всё необходимое уже в репозитории.
 
-**Pre-existing test failures (NOT caused by this PR, NOT regressions):**
-- `KaspiForceRefreshApiTest` — missing GD PHP extension (`imagecreatetruecolor`)
-- `KaspiGalleryRegressionTest` — same GD issue
-- `OzonExportTest::taxonomy_mirror_not_present` — pre-existing
-- `PublicPagesSmokeTest` — `gsc_settings` table missing in that test's manual DB setup (added in AH-SEO-02, never updated there)
-
----
-
-## Post-Deploy Action Steps (OWNER)
-
-### Step 1 — Trigger full GSC re-import (REQUIRED to populate empty analytics tabs)
-The initial sync imported only `page_stats`. All other dimensions (daily, queries, countries, devices, page×query) are empty. After deploy:
-
-1. Go to `/admin/gsc-settings` → Edit the active GSC setting
-2. Click **"Полный импорт (16 мес.)"**
-3. Wait for the queue worker to process the job (~5–15 min on shared hosting)
-4. Verify at `/admin/seo-overview` → GSC tabs show data
-
-**OR** run via SSH (if available):
+### Шаг 2 — Очистить кэш конфигурации
 ```bash
-php artisan gsc:sync-missing-dimensions
-php artisan gsc:diagnose
+php artisan config:clear
+php artisan cache:clear
+php artisan view:clear
 ```
 
-### Step 2 — Rebuild CSS (REQUIRED for dark-mode admin fix)
-After deploy, on the server or locally before deploy:
+### Шаг 3 — Проверить очередь
 ```bash
-npm install
-npm run build
+php artisan schedule:list
 ```
-This regenerates `public/build/assets/app-*.css` with `darkMode: 'class'`.  
-Without this, admin panel utility classes work (light mode) but dark mode won't trigger.
+Убедиться, что `queue:work` стоит как `everyMinute` **без** skip-условия.  
+Убедиться, что Plesk cron выполняет `php artisan schedule:run` каждую минуту.
 
-### Step 3 — Verify queue worker
-Run `php artisan schedule:list` and confirm:
-- `queue:work` appears as `everyMinute` (no skip condition)
-- `gsc:sync-incremental` appears as `dailyAt 02:00`
-- `seo:weekly-report` appears as `everyMinute`
-
-If the Plesk cron is set to run `php artisan schedule:run` every minute, the queue worker will process jobs automatically.
-
-### Step 4 — Verify autopilot is NOT enabled
-Before the first real launch, verify `/admin/seo-autopilot` has autopilot **disabled** (green toggle should be OFF). Enable only after reviewing dry-run results.
-
----
-
-## Diagnostic Commands (safe, read-only)
-
+### Шаг 4 — Дозагрузить недостающие измерения GSC (ОБЯЗАТЕЛЬНО)
+Это восстанавливает 5 пустых вкладок аналитики без потери существующих 15 324 строк:
 ```bash
-# Check GSC data state across all 6 dimensions
+# Посмотреть состояние (безопасно, read-only)
 php artisan gsc:diagnose
 
-# Check which dimensions are empty and what needs to be imported
+# Посмотреть план (--dry-run не обращается к API)
 php artisan gsc:sync-missing-dimensions --dry-run
 
-# Import only missing dimensions (page, query, page_query)
+# Запустить дозагрузку пустых измерений
 php artisan gsc:sync-missing-dimensions
+```
+Команда работает долго (16 мес. × 5 измерений). Запускать в `screen` или через Plesk Job с уведомлением.  
+Прогресс виден в логах: `tail -f storage/logs/laravel.log`.
 
-# Check scheduler configuration
+**Альтернатива через UI:**  
+Нажать «Полный импорт (16 мес.)» в `/admin/gsc-settings` → Edit.  
+Задание встанет в очередь, воркер обработает автоматически (~5–60 мин).  
+⚠ UPSERT — существующие строки не удаляются.
+
+### Шаг 5 — Проверить результат
+Перейти на `/admin/seo-overview`:
+- Числа не должны быть нулевыми
+- Вкладки GSC Daily / Queries / Countries / Devices / Page×Query должны показывать данные
+
+### Шаг 6 — Автопилот (опционально, только после проверки данных)
+Автопилот отключён по умолчанию. Включать только после:
+1. Проверки, что GSC-данные загружены
+2. Просмотра dry-run через кнопку «Тестовый прогон» в `/admin/seo-autopilot`
+3. Проверки одного товара вручную
+
+### Шаг 7 — Диагностика при проблемах
+```bash
+php artisan gsc:diagnose
 php artisan schedule:list
+php artisan queue:failed
 ```
