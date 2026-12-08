@@ -1,0 +1,571 @@
+<?php
+
+namespace App\Services\Seo;
+
+use App\Exceptions\BudgetLimitException;
+use App\Models\AiUsageLog;
+use App\Models\SeoDraft;
+use App\Models\SeoAiSetting;
+use App\Models\SeoGenerationBatch;
+use App\Models\SeoPageSetting;
+use App\Models\SeoRevision;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+class SeoGenerationService
+{
+    public function __construct(private SeoAiProvider $ai) {}
+
+    /**
+     * Generate and persist SEO draft for a single product by products.id.
+     * Does NOT auto-publish — sets status='draft'.
+     *
+     * @throws \RuntimeException if generation fails
+     */
+    public function generateForProduct(int $productId, bool $overwritePublished = false, ?\Closure $cancelCheck = null): SeoDraft
+    {
+        $lock = Cache::lock('seo-product-' . $productId, 60);
+        if (!$lock->get()) {
+            throw new \RuntimeException("Генерация SEO для товара #{$productId} уже выполняется. Повторите позже.");
+        }
+        try {
+            return $this->doGenerateForProduct($productId, $overwritePublished, $cancelCheck);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private function doGenerateForProduct(int $productId, bool $overwritePublished, ?\Closure $cancelCheck = null): SeoDraft
+    {
+        $this->checkCostLimits();
+
+        $product = DB::table('products as p')
+            ->leftJoin('brands as b', 'b.id', '=', 'p.brand_id')
+            ->leftJoin('categories as c', 'c.id', '=', 'p.category_id')
+            ->where('p.id', $productId)
+            ->select(
+                'p.id', 'p.name', 'p.description', 'p.attributes',
+                'p.meta_title', 'p.meta_description', 'p.h1', 'p.seo_text',
+                'b.name as brand',
+                'c.name as category',
+            )
+            ->first();
+
+        if (!$product) {
+            throw new \RuntimeException("Товар не найден: #{$productId}");
+        }
+
+        $existing = SeoDraft::forEntity('product', (string) $productId);
+
+        if ($existing && $existing->status === 'published' && !$existing->ai_generated && !$overwritePublished) {
+            throw new \RuntimeException("Товар #{$productId} имеет опубликованное SEO; передайте overwritePublished=true для перегенерации.");
+        }
+
+        // Parent category path for richer AI context
+        $categoryPath = null;
+        if ($product->category) {
+            $parentCategory = DB::table('categories as c')
+                ->join('categories as p', 'p.id', '=', 'c.parent_id')
+                ->join('products as pr', 'pr.category_id', '=', 'c.id')
+                ->where('pr.id', $productId)
+                ->select('p.name as parent_name')
+                ->first();
+            $categoryPath = $parentCategory
+                ? $parentCategory->parent_name . ' / ' . $product->category
+                : $product->category;
+        }
+
+        // Build existing SEO for context (don't overwrite, just pass as reference)
+        $existingSeo = null;
+        if ($product->meta_title || $product->meta_description || $product->h1) {
+            $existingSeo = array_filter([
+                'seo_title'        => $product->meta_title,
+                'meta_description' => $product->meta_description,
+                'h1'               => $product->h1,
+            ]);
+        }
+
+        $productData = [
+            'name'          => $product->name,
+            'id'            => $product->id,
+            'brand'         => $product->brand,
+            'category'      => $product->category ?? '',
+            'category_path' => $categoryPath ?? '',
+            'description'   => $product->description,
+            'existing_seo'  => $existingSeo,
+            'attributes'    => $product->attributes,
+        ];
+
+        $result = $this->ai->generateProductSeo($productData, $cancelCheck);
+
+        $warnings    = (array) ($result['warnings'] ?? []);
+        $missingInfo = (array) ($result['missing_information'] ?? []);
+        $hasBlocking = $this->classifyBlockingWarning($warnings);
+
+        $draft = SeoDraft::updateOrCreate(
+            ['entity_type' => 'product', 'entity_id' => (string) $productId],
+            [
+                'meta_title'            => $result['seo_title'],
+                'meta_description'      => $result['meta_description'],
+                'h1'                    => $result['h1'],
+                'seo_text'              => $result['editorial_description'] ?? null,
+                'status'                => 'draft',
+                'ai_generated'          => true,
+                'ai_model'              => $this->resolvedModel(),
+                'generated_at'          => now(),
+                'ai_warnings'           => !empty($warnings) ? $warnings : null,
+                'ai_missing_info'       => !empty($missingInfo) ? $missingInfo : null,
+                'has_blocking_warnings' => $hasBlocking,
+            ]
+        );
+
+        // Record revision for each changed SEO field
+        foreach (['meta_title', 'meta_description', 'h1'] as $field) {
+            SeoRevision::record(
+                entityType: 'product',
+                entityId:   (string) $productId,
+                field:      $field,
+                oldValue:   $product->$field ?? null,
+                newValue:   $draft->$field,
+                source:     'ai',
+                aiModel:    $this->resolvedModel(),
+                status:     'draft',
+            );
+        }
+
+        if ($hasBlocking) {
+            Log::warning("SEO generation: blocking warnings for product #{$productId}", $warnings);
+        } elseif (!empty($warnings)) {
+            Log::info("SEO generation warnings for product #{$productId}", $warnings);
+        }
+
+        // Auto-publish when enabled in settings and no blocking warnings
+        if (!$hasBlocking && $this->autoPublishEnabled()) {
+            try {
+                $this->publishProductDraft($productId, 'auto');
+            } catch (\Throwable $e) {
+                Log::warning("Auto-publish failed for product #{$productId}", ['error' => $e->getMessage()]);
+            }
+        }
+
+        return $draft->fresh();
+    }
+
+    /**
+     * Generate and persist SEO draft for a category by categories.id.
+     *
+     * @throws \RuntimeException if category not found or generation fails
+     */
+    public function generateForCategory(int $categoryId, bool $overwritePublished = false, ?\Closure $cancelCheck = null): SeoDraft
+    {
+        $this->checkCostLimits();
+
+        $category = DB::table('categories as c')
+            ->leftJoin('categories as p', 'p.id', '=', 'c.parent_id')
+            ->where('c.id', $categoryId)
+            ->select('c.id', 'c.name', 'c.slug', 'p.name as parent_name',
+                     'c.meta_title', 'c.meta_description', 'c.h1')
+            ->first();
+
+        if (!$category) {
+            throw new \RuntimeException("Категория не найдена: #{$categoryId}");
+        }
+
+        $productCount = DB::table('products')->where('category_id', $categoryId)->count();
+
+        // 8 representative in-stock product names for richer AI context
+        $sampleProducts = DB::table('products')
+            ->where('category_id', $categoryId)
+            ->orderBy('price', 'asc')
+            ->limit(8)
+            ->pluck('name')
+            ->toArray();
+
+        // Top brands in this category
+        $topBrands = DB::table('products as p')
+            ->join('brands as b', 'b.id', '=', 'p.brand_id')
+            ->where('p.category_id', $categoryId)
+            ->whereNotNull('b.name')
+            ->where('b.name', '!=', '')
+            ->groupBy('b.id', 'b.name')
+            ->orderByRaw('COUNT(*) DESC')
+            ->limit(8)
+            ->pluck('b.name')
+            ->toArray();
+
+        // Price range for products in this category
+        $priceStats = DB::table('products')
+            ->where('category_id', $categoryId)
+            ->where('price', '>', 0)
+            ->selectRaw('MIN(price) as min_price, MAX(price) as max_price')
+            ->first();
+
+        // Direct subcategory names
+        $subcategories = DB::table('categories')
+            ->where('parent_id', $categoryId)
+            ->orderBy('name')
+            ->limit(10)
+            ->pluck('name')
+            ->toArray();
+
+        $path = $category->parent_name
+            ? $category->parent_name . ' / ' . $category->name
+            : $category->name;
+
+        $categoryData = [
+            'id'              => $categoryId,
+            'name'            => $category->name,
+            'path'            => $path,
+            'product_count'   => $productCount,
+            'sample_products' => $sampleProducts,
+            'top_brands'      => $topBrands,
+            'price_min_kzt'   => $priceStats?->min_price ? (int) $priceStats->min_price : null,
+            'price_max_kzt'   => $priceStats?->max_price ? (int) $priceStats->max_price : null,
+            'subcategories'   => $subcategories,
+        ];
+
+        $result = $this->ai->generateCategorySeo($categoryData, $cancelCheck);
+
+        $warnings    = (array) ($result['warnings'] ?? []);
+        $missingInfo = (array) ($result['missing_information'] ?? []);
+        $hasBlocking = $this->classifyBlockingWarning($warnings);
+
+        $draft = SeoDraft::updateOrCreate(
+            ['entity_type' => 'category', 'entity_id' => (string) $categoryId],
+            [
+                'meta_title'            => $result['seo_title'],
+                'meta_description'      => $result['meta_description'],
+                'h1'                    => $result['h1'],
+                'seo_text'              => $result['editorial_description'] ?? null,
+                'status'                => 'draft',
+                'ai_generated'          => true,
+                'ai_model'              => $this->resolvedModel(),
+                'generated_at'          => now(),
+                'ai_warnings'           => !empty($warnings) ? $warnings : null,
+                'ai_missing_info'       => !empty($missingInfo) ? $missingInfo : null,
+                'has_blocking_warnings' => $hasBlocking,
+            ]
+        );
+
+        if ($hasBlocking) {
+            Log::warning("SEO category generation: blocking warnings for category #{$categoryId}", $warnings);
+        } elseif (!empty($warnings)) {
+            Log::info("SEO category generation warnings for category #{$categoryId}", $warnings);
+        }
+
+        // Auto-publish when enabled and no blocking warnings
+        if (!$hasBlocking && $this->autoPublishCategoriesEnabled()) {
+            try {
+                $this->publishCategoryDraft($categoryId);
+            } catch (\Throwable $e) {
+                Log::warning("Auto-publish category failed for #{$categoryId}", ['error' => $e->getMessage()]);
+            }
+        }
+
+        return $draft->fresh();
+    }
+
+    /**
+     * Generate and persist SEO for a static page.
+     * Pages have no draft/publish workflow — writes directly to seo_page_settings.
+     *
+     * @throws \RuntimeException if page not found or generation fails
+     */
+    public function generateForPage(string $pageKey): array
+    {
+        $this->checkCostLimits();
+
+        $page = SeoPageSetting::find($pageKey);
+        if (!$page) {
+            throw new \RuntimeException("Страница не найдена: {$pageKey}");
+        }
+
+        $pageNames = [
+            'home'     => 'Главная страница интернет-магазина Autohimiki.kz',
+            'catalog'  => 'Каталог автохимии и автотоваров Autohimiki.kz',
+            'about'    => 'О компании Autohimiki.kz (Алматы, Казахстан)',
+            'contacts' => 'Контакты Autohimiki.kz (Алматы, Казахстан)',
+            'delivery' => 'Доставка и оплата Autohimiki.kz',
+        ];
+
+        // For home/catalog: pass top categories so the AI describes real assortment
+        $topCategories = [];
+        if (in_array($pageKey, ['home', 'catalog'])) {
+            $topCategories = DB::table('categories')
+                ->whereNull('parent_id')
+                ->orderBy('name')
+                ->limit(10)
+                ->pluck('name')
+                ->toArray();
+        }
+
+        $pageData = [
+            'id'              => 'page-' . $pageKey,
+            'name'            => $pageNames[$pageKey] ?? $pageKey,
+            'path'            => $pageNames[$pageKey] ?? $pageKey,
+            'product_count'   => null,
+            'sample_products' => $topCategories,
+        ];
+
+        $result = $this->ai->generateCategorySeo($pageData);
+
+        $page->update([
+            'draft_seo_title'        => $result['seo_title'],
+            'draft_meta_description' => $result['meta_description'],
+            'draft_h1'               => $result['h1'],
+            'draft_intro_text'       => $result['editorial_description'] ?? null,
+        ]);
+
+        if (!empty($result['warnings'])) {
+            Log::info("SEO page generation warnings for page {$pageKey}", $result['warnings']);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Publish AI draft SEO to products table (live fields).
+     * This is the only path that makes AI-generated product SEO public.
+     */
+    public function publishProductDraft(int $productId, ?string $approvedBy = null): SeoDraft
+    {
+        $draft = SeoDraft::forEntity('product', (string) $productId);
+
+        if (!$draft || !$draft->isComplete()) {
+            throw new \RuntimeException("Нет полного AI-черновика для товара #{$productId}");
+        }
+
+        $current = DB::table('products')
+            ->where('id', $productId)
+            ->select('meta_title', 'meta_description', 'h1', 'seo_text')
+            ->first();
+
+        DB::transaction(function () use ($draft, $productId, $approvedBy, $current) {
+            DB::table('products')->where('id', $productId)->update([
+                'meta_title'       => $draft->meta_title,
+                'meta_description' => $draft->meta_description,
+                'h1'               => $draft->h1,
+                'seo_text'         => $draft->seo_text ?: $current?->seo_text,
+            ]);
+
+            $draft->update([
+                'status'      => 'published',
+                'approved_by' => $approvedBy ?? auth()->user()?->email,
+                'approved_at' => now(),
+            ]);
+
+            // Record each field value at publication time
+            $fieldMap = [
+                'meta_title'       => 'meta_title',
+                'meta_description' => 'meta_description',
+                'h1'               => 'h1',
+            ];
+            foreach ($fieldMap as $draftField => $dbField) {
+                SeoRevision::record(
+                    entityType: 'product',
+                    entityId:   (string) $productId,
+                    field:      $draftField,
+                    oldValue:   $current?->$dbField,
+                    newValue:   $draft->$draftField,
+                    source:     'publish',
+                    changedBy:  $approvedBy ?? auth()->user()?->email,
+                    status:     'published',
+                );
+            }
+        });
+
+        return $draft->fresh();
+    }
+
+    /**
+     * Publish AI draft SEO to categories table (live fields).
+     */
+    public function publishCategoryDraft(int $categoryId, ?string $approvedBy = null): SeoDraft
+    {
+        $draft = SeoDraft::forEntity('category', (string) $categoryId);
+
+        if (!$draft || !$draft->isComplete()) {
+            throw new \RuntimeException("Нет полного AI-черновика для категории #{$categoryId}");
+        }
+
+        $current = DB::table('categories')
+            ->where('id', $categoryId)
+            ->select('meta_title', 'meta_description', 'h1', 'seo_text_top')
+            ->first();
+
+        DB::transaction(function () use ($draft, $categoryId, $approvedBy, $current) {
+            DB::table('categories')->where('id', $categoryId)->update([
+                'meta_title'       => $draft->meta_title,
+                'meta_description' => $draft->meta_description,
+                'h1'               => $draft->h1,
+                'seo_text_top'     => $draft->seo_text ?: $current?->seo_text_top,
+            ]);
+
+            $draft->update([
+                'status'      => 'published',
+                'approved_by' => $approvedBy ?? auth()->user()?->email,
+                'approved_at' => now(),
+            ]);
+
+            $fieldMap = [
+                'meta_title'       => 'meta_title',
+                'meta_description' => 'meta_description',
+                'h1'               => 'h1',
+            ];
+            foreach ($fieldMap as $draftField => $dbField) {
+                SeoRevision::record(
+                    entityType: 'category',
+                    entityId:   (string) $categoryId,
+                    field:      $draftField,
+                    oldValue:   $current?->$dbField,
+                    newValue:   $draft->$draftField,
+                    source:     'publish',
+                    changedBy:  $approvedBy ?? auth()->user()?->email,
+                    status:     'published',
+                );
+            }
+        });
+
+        return $draft->fresh();
+    }
+
+    /**
+     * Publish AI draft for a static page.
+     */
+    public function publishPageDraft(string $pageKey): void
+    {
+        $page = SeoPageSetting::find($pageKey);
+        if (!$page || empty($page->draft_seo_title)) {
+            throw new \RuntimeException("Нет AI-черновика для страницы {$pageKey}");
+        }
+
+        $page->update([
+            'seo_title'              => $page->draft_seo_title,
+            'meta_description'       => $page->draft_meta_description,
+            'h1'                     => $page->draft_h1,
+            'intro_text'             => $page->draft_intro_text,
+            'draft_seo_title'        => null,
+            'draft_meta_description' => null,
+            'draft_h1'               => null,
+            'draft_intro_text'       => null,
+        ]);
+    }
+
+    /**
+     * Generate SEO for a batch of product IDs.
+     * Returns ['success' => [...], 'failed' => [id => error_message, ...]]
+     */
+    public function generateBatch(array $productIds, bool $overwritePublished = false): array
+    {
+        $success = [];
+        $failed  = [];
+
+        foreach ($productIds as $productId) {
+            try {
+                $this->checkCostLimits();
+            } catch (\RuntimeException $e) {
+                // Cost limit reached — stop batch
+                foreach (array_slice($productIds, array_search($productId, $productIds)) as $remaining) {
+                    $failed[$remaining] = $e->getMessage();
+                }
+                break;
+            }
+
+            try {
+                $success[] = $productId;
+                $this->generateForProduct((int) $productId, $overwritePublished);
+            } catch (\Throwable $e) {
+                array_pop($success);
+                $failed[$productId] = $e->getMessage();
+                Log::warning("SEO batch: failed for product #{$productId}", ['error' => $e->getMessage()]);
+            }
+        }
+
+        return ['success' => $success, 'failed' => $failed];
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // Private helpers
+    // ─────────────────────────────────────────────────────────────────
+
+    private function classifyBlockingWarning(array $warnings): bool
+    {
+        $patterns = [
+            'противоречие', 'противоречит', 'не совпадает', 'несоответствие',
+            'конфликт', 'ошибка в данных', 'неверные данные',
+        ];
+        foreach ($warnings as $warning) {
+            $lower = mb_strtolower((string) $warning);
+            foreach ($patterns as $pattern) {
+                if (str_contains($lower, $pattern)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private function autoPublishEnabled(): bool
+    {
+        try {
+            return (bool) SeoAiSetting::current()->auto_publish_on_success;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function autoPublishCategoriesEnabled(): bool
+    {
+        try {
+            return (bool) SeoAiSetting::current()->auto_publish_categories_on_success;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function checkCostLimits(): void
+    {
+        $lock     = Cache::lock('seo-budget-check', 10);
+        $acquired = $lock->get();
+
+        try {
+            $s = SeoAiSetting::current();
+
+            if ((float) $s->daily_limit_usd > 0) {
+                $todayCost = AiUsageLog::todayCostUsd();
+                if ($todayCost >= (float) $s->daily_limit_usd) {
+                    throw new BudgetLimitException(
+                        "Дневной лимит расходов \${$s->daily_limit_usd} достигнут (потрачено \$" . number_format($todayCost, 4) . ').'
+                    );
+                }
+            }
+
+            if ((float) $s->monthly_limit_usd > 0) {
+                $monthCost = AiUsageLog::monthCostUsd();
+                if ($monthCost >= (float) $s->monthly_limit_usd) {
+                    throw new BudgetLimitException(
+                        "Месячный лимит расходов \${$s->monthly_limit_usd} достигнут."
+                    );
+                }
+            }
+        } catch (BudgetLimitException $e) {
+            throw $e;
+        } catch (\Throwable) {
+            // If limit check fails (table doesn't exist yet), allow generation
+        } finally {
+            if ($acquired) {
+                $lock->release();
+            }
+        }
+    }
+
+    private function resolvedModel(): string
+    {
+        try {
+            return SeoAiSetting::current()->model;
+        } catch (\Throwable) {
+            return config('seo.ai.model', 'gpt-4o-mini');
+        }
+    }
+}

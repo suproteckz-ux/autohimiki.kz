@@ -141,6 +141,12 @@ Route::get('/robots.txt', function () {
     ]);
 });
 
+// ── SEO Autopilot report download ────────────────────────────────
+Route::get('/admin/reports/{id}/download', [\App\Http\Controllers\AutopilotReportDownloadController::class, 'download'])
+    ->name('admin.reports.download')
+    ->middleware(['web', 'auth'])
+    ->whereNumber('id');
+
 // ── SEO-фильтры /{category}/{brand} ──────────────────────────────
 // ВАЖНО: стоит ПЕРЕД SEO-страницами (два сегмента — конкретнее)
 Route::get('/{categorySlug}/{brandSlug}', [SeoPageController::class, 'filter'])

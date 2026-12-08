@@ -162,6 +162,76 @@ Schedule::call(function () {
   ->name('import:check-stuck')
   ->withoutOverlapping();
 
+// ════════════════════════════════════════════════════════════════
+// SEO модуль (AH-SEO-02)
+// ════════════════════════════════════════════════════════════════
+
+// ── GSC: ежедневный инкрементальный синк (02:00 UTC) ─────────
+Schedule::command('gsc:incremental-sync')
+    ->dailyAt('02:00')
+    ->name('seo:gsc-incremental-sync')
+    ->withoutOverlapping(30)
+    ->onFailure(function () {
+        Log::error('SEO: GSC инкрементальный синк завершился с ошибкой');
+    });
+
+// ── SEO Автопилот: ежедневный цикл (03:00 UTC) ───────────────
+Schedule::command('queue:work', ['--queue=default', '--stop-when-empty'])
+    ->skip(function () {
+        return !\App\Models\AutopilotSetting::isEnabled();
+    });
+
+// Автопилот запускается через очередь — ставим Job напрямую
+Schedule::call(function () {
+    if (!\App\Models\AutopilotSetting::isEnabled()) return;
+    \App\Jobs\RunAutopilotCycleJob::dispatch()->onQueue('default');
+})
+    ->dailyAt('03:00')
+    ->name('seo:autopilot-cycle')
+    ->withoutOverlapping(60)
+    ->onFailure(function () {
+        Log::error('SEO: Автопилот — ежедневный цикл завершился с ошибкой');
+    });
+
+// ── SEO Еженедельный ZIP-отчёт (воскресенье 03:30 UTC) ───────
+Schedule::call(function () {
+    try {
+        $setting = \App\Models\AutopilotSetting::first();
+        if (!$setting || !$setting->weekly_report_enabled) return;
+
+        $to   = now()->subDay()->toDateString();
+        $from = now()->subDays(7)->toDateString();
+
+        \App\Jobs\GenerateAutopilotReportJob::dispatch($from, $to)->onQueue('default');
+    } catch (\Throwable $e) {
+        Log::error('SEO: Ошибка запуска еженедельного отчёта: ' . $e->getMessage());
+    }
+})
+    ->weekly()->sundays()->at('03:30')
+    ->name('seo:weekly-report')
+    ->withoutOverlapping(60);
+
+// ── SEO Autopilot: ежемесячная очистка старых отчётов ────────
+Schedule::command('autopilot:prune-reports')
+    ->monthly()
+    ->at('04:00')
+    ->name('seo:prune-autopilot-reports')
+    ->withoutOverlapping();
+
+// ── Мониторинг эффективности автопилота ──────────────────────
+Schedule::call(function () {
+    if (!\App\Models\AutopilotSetting::isEnabled()) return;
+    try {
+        $monitor = app(\App\Services\Autopilot\EffectivenessMonitor::class);
+        $monitor->updateAll();
+    } catch (\Throwable $e) {
+        Log::warning('SEO: Мониторинг эффективности — ошибка: ' . $e->getMessage());
+    }
+})
+    ->dailyAt('04:00')
+    ->name('seo:effectiveness-monitor')
+    ->withoutOverlapping(30);
+
 // ── Очистка failed jobs старше 7 дней ────────────────────────
 Schedule::call(function () {
     DB::table('failed_jobs')
