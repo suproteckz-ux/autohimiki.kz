@@ -459,21 +459,21 @@ class SeoAutopilot extends Page
         }
 
         $kpis = [
-            ['label' => 'Оптимизировано (7 дней)', 'value' => $week7Optimized, 'icon' => '✦', 'color' => '#3b82f6'],
-            ['label' => 'Положительная динамика', 'value' => $positivePct !== null ? "{$positivePct}%" : 'Нет данных', 'icon' => '↑', 'color' => '#22c55e'],
-            ['label' => 'AI расходы (7 дней)', 'value' => '$' . number_format((float) $aiCost7d, 3), 'icon' => '◎', 'color' => '#f59e0b'],
-            ['label' => 'Страниц в мониторинге', 'value' => $monitored, 'icon' => '◉', 'color' => '#8b5cf6'],
+            ['label' => 'Оптимизировано (7 дней)', 'value' => $week7Optimized, 'cls' => 'text-blue-600 dark:text-blue-400'],
+            ['label' => 'Положительная динамика', 'value' => $positivePct !== null ? "{$positivePct}%" : 'Нет данных', 'cls' => 'text-green-600 dark:text-green-400'],
+            ['label' => 'AI расходы (7 дней)', 'value' => '$' . number_format((float) $aiCost7d, 3), 'cls' => 'text-amber-600 dark:text-amber-400'],
+            ['label' => 'Страниц в мониторинге', 'value' => $monitored, 'cls' => 'text-violet-600 dark:text-violet-400'],
         ];
 
         $cards = '';
         foreach ($kpis as $k) {
-            $cards .= '<div style="background:#1f2937;border-radius:8px;padding:16px 20px;flex:1;min-width:0;">'
-                . '<div style="font-size:11px;color:#9ca3af;margin-bottom:4px;">' . e($k['label']) . '</div>'
-                . '<div style="font-size:28px;font-weight:700;color:' . $k['color'] . ';">' . e($k['value']) . '</div>'
+            $cards .= '<div class="bg-gray-100 dark:bg-gray-800 rounded-lg p-4 flex-1 min-w-0">'
+                . '<div class="text-xs text-gray-500 dark:text-gray-400 mb-1">' . e($k['label']) . '</div>'
+                . '<div class="text-3xl font-bold ' . $k['cls'] . '">' . e($k['value']) . '</div>'
                 . '</div>';
         }
 
-        return new HtmlString('<div style="display:flex;gap:16px;margin-bottom:8px;">' . $cards . '</div>');
+        return new HtmlString('<div class="flex gap-4 mb-2">' . $cards . '</div>');
     }
 
     private function renderStatusBar(): HtmlString
@@ -540,19 +540,19 @@ class SeoAutopilot extends Page
         }
 
         $relockBtn = $s->baseline_date
-            ? '<button wire:click="relockBaseline" style="background:#374151;color:#fbbf24;border:1px solid #78350f;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;" title="Переопределить базовые данные с текущим периодом GSC">⟳ Базовые данные</button>'
+            ? '<button wire:click="relockBaseline" class="bg-gray-700 dark:bg-gray-700 hover:bg-gray-600 text-amber-400 border border-amber-900 rounded px-3 py-1 text-xs cursor-pointer" title="Переопределить базовые данные с текущим периодом GSC">⟳ Базовые данные</button>'
             : '';
 
-        $html = '<div style="background:#111827;border:1px solid #374151;border-radius:8px;padding:12px 16px;margin-bottom:12px;font-size:13px;color:#d1d5db;">'
-            . '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">'
-            . '<span style="font-weight:600;">' . $status . '</span>'
-            . '<span style="color:#9ca3af;">Запуск в ' . e($s->run_time) . ' UTC</span>'
-            . ($baselineInfo ? '<span style="color:#6b7280;font-size:12px;">' . e($baselineInfo) . '</span>' : '')
-            . '<button wire:click="runNow" style="background:#1d4ed8;color:white;border:none;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;" title="Боевой запуск (требует включённый автопилот)">▶ Запустить сейчас</button>'
-            . '<button wire:click="dryRun" style="background:#374151;color:#d1d5db;border:1px solid #4b5563;border-radius:6px;padding:5px 12px;font-size:12px;cursor:pointer;" title="Только анализ — без AI-запросов и публикаций">🔍 Предварительный анализ</button>'
+        $html = '<div class="bg-gray-50 dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg px-4 py-3 mb-3 text-sm text-gray-700 dark:text-gray-300">'
+            . '<div class="flex items-center gap-3 flex-wrap">'
+            . '<span class="font-semibold">' . $status . '</span>'
+            . '<span class="text-gray-500 dark:text-gray-400">Запуск в ' . e($s->run_time) . ' UTC</span>'
+            . ($baselineInfo ? '<span class="text-gray-400 dark:text-gray-500 text-xs">' . e($baselineInfo) . '</span>' : '')
+            . '<button wire:click="runNow" class="bg-blue-600 hover:bg-blue-700 text-white rounded px-3 py-1 text-xs cursor-pointer border-0" title="Боевой запуск (требует включённый автопилот)">▶ Запустить сейчас</button>'
+            . '<button wire:click="dryRun" class="bg-gray-200 dark:bg-gray-700 hover:bg-gray-300 dark:hover:bg-gray-600 text-gray-700 dark:text-gray-300 border border-gray-300 dark:border-gray-600 rounded px-3 py-1 text-xs cursor-pointer" title="Только анализ — без AI-запросов и публикаций">🔍 Предварительный анализ</button>'
             . $relockBtn
             . '</div>'
-            . '<div style="margin-top:8px;font-size:12px;color:#9ca3af;line-height:1.5;">' . e($runLine) . '</div>'
+            . '<div class="mt-2 text-xs text-gray-500 dark:text-gray-400 leading-relaxed">' . e($runLine) . '</div>'
             . '</div>';
 
         return new HtmlString($html);
@@ -583,7 +583,7 @@ class SeoAutopilot extends Page
         }
 
         if ($rows->isEmpty()) {
-            return new HtmlString('<p style="color:#9ca3af;padding:16px;">Автопилот ещё не произвёл изменений.</p>');
+            return new HtmlString('<p class="text-sm text-gray-400 dark:text-gray-500 p-4">Автопилот ещё не произвёл изменений.</p>');
         }
 
         $scenarioMap = [
@@ -593,14 +593,18 @@ class SeoAutopilot extends Page
             'performance_drop' => 'Спад',
         ];
 
-        $statusColors = [
-            'published'  => ['bg' => '#14532d', 'text' => '#86efac', 'label' => 'Опубликовано'],
-            'rejected'   => ['bg' => '#7f1d1d', 'text' => '#fca5a5', 'label' => 'Отклонено'],
-            'validating' => ['bg' => '#1e3a5f', 'text' => '#93c5fd', 'label' => 'Валидация'],
-            'pending'    => ['bg' => '#374151', 'text' => '#d1d5db', 'label' => 'Ожидание'],
+        $statusClasses = [
+            'published'  => 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400',
+            'rejected'   => 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400',
+            'validating' => 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-400',
+            'pending'    => 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300',
+        ];
+        $statusLabels = [
+            'published' => 'Опубликовано', 'rejected' => 'Отклонено',
+            'validating' => 'Валидация', 'pending' => 'Ожидание',
         ];
 
-        $th = fn (string $label) => "<th style='padding:8px 12px;text-align:left;font-size:11px;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid #374151;'>{$label}</th>";
+        $th = fn (string $label) => "<th class='px-3 py-2 text-left text-xs uppercase text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700'>{$label}</th>";
 
         $thead = '<thead><tr>'
             . $th('Дата') . $th('Сущность') . $th('Сценарий') . $th('AI модель') . $th('Статус') . $th('Стоимость')
@@ -609,24 +613,25 @@ class SeoAutopilot extends Page
         $tbody = '<tbody>';
         foreach ($rows as $row) {
             $sc    = $scenarioMap[$row->scenario] ?? $row->scenario;
-            $st    = $statusColors[$row->status] ?? ['bg' => '#374151', 'text' => '#d1d5db', 'label' => $row->status];
-            $badge = "<span style='background:{$st['bg']};color:{$st['text']};border-radius:4px;padding:2px 7px;font-size:11px;'>{$st['label']}</span>";
+            $cls   = $statusClasses[$row->status] ?? 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300';
+            $lbl   = $statusLabels[$row->status] ?? $row->status;
+            $badge = "<span class='inline-block rounded px-2 py-0.5 text-xs {$cls}'>{$lbl}</span>";
             $model = e($row->ai_model) . ($row->ai_model_role === 'quality' ? ' ★' : '');
             $date  = $row->published_at ? substr($row->published_at, 0, 10) : substr($row->created_at, 0, 10);
-            $tbody .= '<tr style="border-bottom:1px solid #1f2937;">'
-                . "<td style='padding:8px 12px;font-size:12px;color:#9ca3af;'>{$date}</td>"
-                . "<td style='padding:8px 12px;font-size:12px;'><span style='color:#e5e7eb;'>" . e(mb_substr($row->entity_name, 0, 40)) . "</span><br><span style='color:#6b7280;font-size:11px;'>{$row->entity_type}:{$row->entity_id}</span></td>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#d1d5db;'>{$sc}</td>"
-                . "<td style='padding:8px 12px;font-size:11px;color:#9ca3af;'>{$model}</td>"
-                . "<td style='padding:8px 12px;'>{$badge}</td>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#9ca3af;'>\$" . number_format((float) $row->ai_cost_usd, 4) . '</td>'
+            $tbody .= '<tr class="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">'
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400'>{$date}</td>"
+                . "<td class='px-3 py-2 text-xs'><span class='text-gray-900 dark:text-gray-100'>" . e(mb_substr($row->entity_name, 0, 40)) . "</span><br><span class='text-gray-400 dark:text-gray-500 text-xs'>{$row->entity_type}:{$row->entity_id}</span></td>"
+                . "<td class='px-3 py-2 text-xs text-gray-700 dark:text-gray-300'>{$sc}</td>"
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400'>{$model}</td>"
+                . "<td class='px-3 py-2'>{$badge}</td>"
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400 font-mono'>\$" . number_format((float) $row->ai_cost_usd, 4) . '</td>'
                 . '</tr>';
         }
         $tbody .= '</tbody>';
 
         return new HtmlString(
-            '<div style="overflow-x:auto;">'
-            . '<table style="width:100%;border-collapse:collapse;font-family:monospace;">'
+            '<div class="overflow-x-auto">'
+            . '<table class="w-full border-collapse text-sm">'
             . $thead . $tbody
             . '</table></div>'
         );
@@ -659,19 +664,24 @@ class SeoAutopilot extends Page
         }
 
         if ($rows->isEmpty()) {
-            return new HtmlString('<p style="color:#9ca3af;padding:16px;">Нет страниц на мониторинге.</p>');
+            return new HtmlString('<p class="text-sm text-gray-500 dark:text-gray-400 p-4">Нет страниц на мониторинге.</p>');
         }
 
-        $statusColors = [
-            'monitoring'        => ['bg' => '#1e3a5f', 'text' => '#93c5fd', 'label' => 'На контроле'],
-            'positive'          => ['bg' => '#14532d', 'text' => '#86efac', 'label' => 'Положительная'],
-            'neutral'           => ['bg' => '#374151', 'text' => '#d1d5db', 'label' => 'Нейтральная'],
-            'negative'          => ['bg' => '#7f1d1d', 'text' => '#fca5a5', 'label' => 'Отрицательная'],
-            'insufficient_data' => ['bg' => '#451a03', 'text' => '#fcd34d', 'label' => 'Нет данных'],
-            'interrupted'       => ['bg' => '#374151', 'text' => '#6b7280', 'label' => 'Прервано'],
+        $statusClasses = [
+            'monitoring'        => 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-400',
+            'positive'          => 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400',
+            'neutral'           => 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300',
+            'negative'          => 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400',
+            'insufficient_data' => 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400',
+            'interrupted'       => 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-500',
+        ];
+        $statusLabels = [
+            'monitoring' => 'На контроле', 'positive' => 'Положительная',
+            'neutral' => 'Нейтральная', 'negative' => 'Отрицательная',
+            'insufficient_data' => 'Нет данных', 'interrupted' => 'Прервано',
         ];
 
-        $th = fn ($l) => "<th style='padding:8px 12px;text-align:left;font-size:11px;text-transform:uppercase;color:#9ca3af;border-bottom:1px solid #374151;'>{$l}</th>";
+        $th = fn ($l) => "<th class='px-3 py-2 text-left text-xs uppercase text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700'>{$l}</th>";
 
         $thead = '<thead><tr>'
             . $th('Страница') . $th('Базовые клики') . $th('14 дн.') . $th('28 дн.') . $th('56 дн.') . $th('Статус')
@@ -681,30 +691,31 @@ class SeoAutopilot extends Page
             if ($cp === null) return '—';
             if ($base === 0)  return (string) $cp;
             $pct  = round(($cp - $base) / $base * 100);
-            $col  = $pct >= 0 ? '#86efac' : '#fca5a5';
+            $cls  = $pct >= 0 ? 'text-green-600 dark:text-green-400' : 'text-red-600 dark:text-red-400';
             $sign = $pct >= 0 ? '+' : '';
-            return "<span style='color:{$col}'>{$cp} ({$sign}{$pct}%)</span>";
+            return "<span class='{$cls}'>{$cp} ({$sign}{$pct}%)</span>";
         };
 
         $tbody = '<tbody>';
         foreach ($rows as $row) {
-            $st    = $statusColors[$row->status] ?? ['bg' => '#374151', 'text' => '#d1d5db', 'label' => $row->status];
-            $badge = "<span style='background:{$st['bg']};color:{$st['text']};border-radius:4px;padding:2px 7px;font-size:11px;'>{$st['label']}</span>";
+            $cls   = $statusClasses[$row->status] ?? 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300';
+            $lbl   = $statusLabels[$row->status] ?? $row->status;
+            $badge = "<span class='inline-block rounded px-2 py-0.5 text-xs {$cls}'>{$lbl}</span>";
 
-            $tbody .= '<tr style="border-bottom:1px solid #1f2937;">'
-                . "<td style='padding:8px 12px;font-size:12px;'><span style='color:#e5e7eb;'>" . e(mb_substr($row->entity_name, 0, 35)) . "</span></td>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#9ca3af;'>{$row->baseline_clicks}</td>"
-                . "<td style='padding:8px 12px;font-size:12px;'>" . $delta($row->cp14_clicks, $row->baseline_clicks) . "</td>"
-                . "<td style='padding:8px 12px;font-size:12px;'>" . $delta($row->cp28_clicks, $row->baseline_clicks) . "</td>"
-                . "<td style='padding:8px 12px;font-size:12px;'>" . $delta($row->cp56_clicks, $row->baseline_clicks) . "</td>"
-                . "<td style='padding:8px 12px;'>{$badge}</td>"
+            $tbody .= '<tr class="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">'
+                . "<td class='px-3 py-2 text-xs text-gray-900 dark:text-gray-100'>" . e(mb_substr($row->entity_name, 0, 35)) . "</td>"
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400'>{$row->baseline_clicks}</td>"
+                . "<td class='px-3 py-2 text-xs'>" . $delta($row->cp14_clicks, $row->baseline_clicks) . "</td>"
+                . "<td class='px-3 py-2 text-xs'>" . $delta($row->cp28_clicks, $row->baseline_clicks) . "</td>"
+                . "<td class='px-3 py-2 text-xs'>" . $delta($row->cp56_clicks, $row->baseline_clicks) . "</td>"
+                . "<td class='px-3 py-2'>{$badge}</td>"
                 . '</tr>';
         }
         $tbody .= '</tbody>';
 
         return new HtmlString(
-            '<div style="overflow-x:auto;">'
-            . '<table style="width:100%;border-collapse:collapse;">'
+            '<div class="overflow-x-auto">'
+            . '<table class="w-full border-collapse text-sm">'
             . $thead . $tbody
             . '</table></div>'
         );
@@ -712,12 +723,12 @@ class SeoAutopilot extends Page
 
     private function renderReportsControls(): HtmlString
     {
-        $html = '<div style="display:flex;gap:12px;align-items:flex-end;margin-bottom:12px;">'
-            . '<div><label style="font-size:12px;color:#9ca3af;">Период от</label><br>'
-            . '<input type="date" wire:model="report_from" style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:6px 10px;color:#e5e7eb;font-size:13px;"></div>'
-            . '<div><label style="font-size:12px;color:#9ca3af;">Период до</label><br>'
-            . '<input type="date" wire:model="report_to" style="background:#1f2937;border:1px solid #374151;border-radius:6px;padding:6px 10px;color:#e5e7eb;font-size:13px;"></div>'
-            . '<button wire:click="generateReport" style="background:#7c3aed;color:white;border:none;border-radius:6px;padding:8px 16px;font-size:13px;cursor:pointer;">Сформировать ZIP-отчёт</button>'
+        $html = '<div class="flex flex-wrap gap-3 items-end mb-3">'
+            . '<div><label class="text-xs text-gray-500 dark:text-gray-400">Период от</label><br>'
+            . '<input type="date" wire:model="report_from" class="mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1.5 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500"></div>'
+            . '<div><label class="text-xs text-gray-500 dark:text-gray-400">Период до</label><br>'
+            . '<input type="date" wire:model="report_to" class="mt-1 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-md px-3 py-1.5 text-sm text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-purple-500"></div>'
+            . '<button wire:click="generateReport" class="bg-purple-600 hover:bg-purple-700 text-white rounded-md px-4 py-2 text-sm cursor-pointer border-0">Сформировать ZIP-отчёт</button>'
             . '</div>';
         return new HtmlString($html);
     }
@@ -731,54 +742,56 @@ class SeoAutopilot extends Page
         }
 
         if ($reports->isEmpty()) {
-            return new HtmlString('<p style="color:#6b7280;padding:12px 0;">Отчёты не сформированы. Используйте кнопку выше.</p>');
+            return new HtmlString('<p class="text-sm text-gray-500 dark:text-gray-400 py-3">Отчёты не сформированы. Используйте кнопку выше.</p>');
         }
 
-        $statusColors = [
-            'ready'      => ['bg' => '#dcfce7', 'text' => '#15803d', 'label' => 'Готов'],
-            'generating' => ['bg' => '#dbeafe', 'text' => '#1d4ed8', 'label' => 'Генерация'],
-            'failed'     => ['bg' => '#fee2e2', 'text' => '#dc2626', 'label' => 'Ошибка'],
+        $statusClasses = [
+            'ready'      => 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400',
+            'generating' => 'bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-400',
+            'failed'     => 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400',
         ];
+        $statusLabels = ['ready' => 'Готов', 'generating' => 'Генерация', 'failed' => 'Ошибка'];
 
-        $th = fn ($l) => "<th style='padding:8px 12px;text-align:left;font-size:11px;text-transform:uppercase;color:#374151;border-bottom:2px solid #e5e7eb;background:#f9fafb;'>{$l}</th>";
+        $th = fn ($l) => "<th class='px-3 py-2 text-left text-xs uppercase text-gray-500 dark:text-gray-400 border-b border-gray-200 dark:border-gray-700'>{$l}</th>";
 
         $thead = '<thead><tr>' . $th('Период') . $th('Статус') . $th('Размер') . $th('Дата') . $th('Скачать / Ошибка') . '</tr></thead>';
 
         $tbody = '<tbody>';
         foreach ($reports as $r) {
-            $st    = $statusColors[$r->status] ?? ['bg' => '#f3f4f6', 'text' => '#374151', 'label' => $r->status];
-            $badge = "<span style='display:inline-block;background:{$st['bg']};color:{$st['text']};border-radius:9999px;padding:2px 8px;font-size:11px;font-weight:600;'>{$st['label']}</span>";
-            $size  = $r->file_size ? number_format($r->file_size / 1024, 1) . ' KB' : '—';
-            $date  = substr($r->created_at ?? '', 0, 10);
+            $cls    = $statusClasses[$r->status] ?? 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300';
+            $lbl    = $statusLabels[$r->status] ?? $r->status;
+            $badge  = "<span class='inline-block rounded-full px-2 py-0.5 text-xs font-semibold {$cls}'>{$lbl}</span>";
+            $size   = $r->file_size ? number_format($r->file_size / 1024, 1) . ' KB' : '—';
+            $date   = substr($r->created_at ?? '', 0, 10);
             $period = e($r->period_from) . ' — ' . e($r->period_to);
 
             $action = '';
             if ($r->status === 'ready' && $r->file_path && !$r->file_deleted_at) {
                 $url    = route('admin.reports.download', $r->id);
-                $action = "<a href='" . e($url) . "' style='color:#2563eb;text-decoration:none;font-size:12px;font-weight:500;'>⬇ Скачать ZIP</a>";
+                $action = "<a href='" . e($url) . "' class='text-blue-600 dark:text-blue-400 hover:underline text-xs font-medium'>⬇ Скачать ZIP</a>";
             } elseif ($r->status === 'ready' && $r->file_deleted_at) {
                 $deletedDate = $r->file_deleted_at->format('d.m.Y');
-                $action = "<span style='color:#9ca3af;font-size:11px;'>Удалён {$deletedDate}</span>";
+                $action = "<span class='text-xs text-gray-400 dark:text-gray-500'>Удалён {$deletedDate}</span>";
             } elseif ($r->status === 'failed' && $r->error_message) {
                 $msg = mb_substr($r->error_message, 0, 200);
                 $msg = preg_replace('#[A-Za-z]:\\\\[^\s]+#', '[path]', $msg);
                 $msg = preg_replace('#/[a-z][a-z0-9/._-]*/[a-z][a-z0-9/._-]*\.php(:\d+)?#i', '[file]', $msg);
-                $action = "<span style='color:#dc2626;font-size:11px;'>" . e($msg) . '</span>';
+                $action = "<span class='text-xs text-red-600 dark:text-red-400'>" . e($msg) . '</span>';
             }
 
-            $tbody .= "<tr style='border-bottom:1px solid #f3f4f6;'>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#111827;'>{$period}</td>"
-                . "<td style='padding:8px 12px;'>{$badge}</td>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#6b7280;'>{$size}</td>"
-                . "<td style='padding:8px 12px;font-size:12px;color:#6b7280;'>{$date}</td>"
-                . "<td style='padding:8px 12px;'>{$action}</td>"
+            $tbody .= '<tr class="border-b border-gray-100 dark:border-gray-800 hover:bg-gray-50 dark:hover:bg-gray-800/50">'
+                . "<td class='px-3 py-2 text-xs text-gray-900 dark:text-gray-100'>{$period}</td>"
+                . "<td class='px-3 py-2'>{$badge}</td>"
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400'>{$size}</td>"
+                . "<td class='px-3 py-2 text-xs text-gray-500 dark:text-gray-400'>{$date}</td>"
+                . "<td class='px-3 py-2'>{$action}</td>"
                 . '</tr>';
         }
         $tbody .= '</tbody>';
 
         return new HtmlString(
-            '<div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:8px;">'
-            . '<table style="width:100%;border-collapse:collapse;">'
+            '<div class="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg">'
+            . '<table class="w-full border-collapse text-sm">'
             . $thead . $tbody
             . '</table></div>'
         );

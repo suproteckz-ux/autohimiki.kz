@@ -2,7 +2,35 @@
 
 **Date:** 2026-12-08  
 **Branch:** main  
-**Status:** COMPLETE — all deliverables implemented, tests written, ready for owner review
+**Status:** COMPLETE — all deliverables implemented, tests written, final blockers resolved, ready for deploy
+
+---
+
+## AH-SEO-02 Final Blockers (resolved 2026-12-08)
+
+### 1. Testing Environment
+- Enabled `pdo_sqlite` and `sqlite3` in PHP 8.3 php.ini (DLLs were present but commented out)
+- Created `database/migrations/2025_01_000_create_users_table.php` — users table migration with `hasTable` guard (SQLite test bootstrap was failing with "no such table: users")
+- Added `<ini name="memory_limit" value="512M"/>` to `phpunit.xml` (Blade compilation exhausted 128MB default)
+
+### 2. NB-SEO-09.7 Audit
+All 14 mechanisms verified present in Autohimiki code. No code changes were needed except:
+- **Admin role guard**: Added `isManager()` check to `AutopilotReportDownloadController::download()` — previously only checked `auth()->check()`, now also verifies `role in ('admin', 'manager')`
+
+### 3. SEO Categories Resource
+Created complete Filament resource with 3 files:
+- `app/Filament/Resources/SeoCategoryResource.php` — full resource with meta_title, meta_description, h1, seo_text_top editing; AI draft section; SERP preview; revision history; table with seo_fill_status badges; bulk generate/publish actions
+- `app/Filament/Resources/SeoCategoryResource/Pages/ListSeoCategories.php` — mass generation (missing/incomplete/all_active scopes), publish all drafts
+- `app/Filament/Resources/SeoCategoryResource/Pages/EditSeoCategory.php` — generate, regenerate, publish (with blocking-warning confirmation), view public, rollback; `afterSave()` records manual revisions
+
+### 4. Interface Contrast — All SEO Pages
+Converted all hardcoded inline dark colors to Tailwind dark-mode classes:
+- `app/Filament/Pages/SeoAutopilot.php` — KPI row, status bar, action buttons, changes table, monitoring table, reports controls, reports table; all empty-state paragraphs
+- `app/Filament/Pages/SearchAnalytics.php` — entire `alpineTable()` component (search bar, filters, pagination, table, header, rows, badges); `syncStatusBadge()`, `entityEditHtml()`, empty-state spans
+- `app/Filament/Resources/SeoProductResource.php` — draft status badges (published/draft/default)
+- `app/Filament/Resources/SeoCategoryResource.php` — draft status badges (published/draft/default)
+
+---
 
 ---
 
@@ -46,7 +74,7 @@ DB tables, no NetBazar credentials copied.
 
 ---
 
-## Database Migrations (12 files)
+## Database Migrations (13 files)
 
 | File | Description |
 |---|---|
@@ -62,6 +90,7 @@ DB tables, no NetBazar credentials copied.
 | `2026_12_07_000010_create_autopilot_tables.php` | AutopilotSetting, Run, Opportunity, Optimization, Monitoring, Report |
 | `2026_12_07_000011_create_autopilot_baseline_history_table.php` | Baseline archive for re-lock |
 | `2026_12_07_000012_create_failed_jobs_table.php` | Queue failure table (guarded with hasTable) |
+| `2025_01_000_create_users_table.php` | Users table bootstrap for SQLite tests (hasTable guard — no-op on MySQL) |
 
 ---
 
@@ -139,9 +168,10 @@ AutopilotBaselineHistory
 
 ---
 
-## Filament Resources (3 resources)
+## Filament Resources (4 resources)
 
 - `SeoProductResource` — direct SEO editing on products table (no seoOverride relation)
+- `SeoCategoryResource` — full category SEO management with AI generation, drafts, publish, history, rollback
 - `SeoGenerationBatchResource` — batch job monitoring
 - `SeoPageSettingResource` — static page SEO management
 

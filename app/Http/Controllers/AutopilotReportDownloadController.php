@@ -14,7 +14,7 @@ class AutopilotReportDownloadController extends Controller
 {
     public function download(Request $request, int $id): \Symfony\Component\HttpFoundation\StreamedResponse
     {
-        abort_if(!auth()->check(), 403, 'Доступ запрещён.');
+        abort_if(!auth()->check() || !auth()->user()->isManager(), 403, 'Доступ запрещён.');
 
         $report = AutopilotReport::find($id);
         abort_if(!$report, 404, 'Отчёт не найден.');

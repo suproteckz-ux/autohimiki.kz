@@ -240,9 +240,9 @@ class SearchAnalytics extends Page
             ['Последний синк', $syncText],
         ];
 
-        $html = '<div style="display:flex;flex-wrap:wrap;gap:1rem;font-size:0.8125rem;color:#6b7280;padding:0.25rem 0">';
+        $html = '<div class="flex flex-wrap gap-4 text-sm text-gray-500 dark:text-gray-400 py-1">';
         foreach ($items as [$label, $value]) {
-            $html .= "<span><strong style=\"color:#374151\">{$label}:</strong>&nbsp;{$value}</span>";
+            $html .= "<span><strong class=\"text-gray-700 dark:text-gray-200\">{$label}:</strong>&nbsp;{$value}</span>";
         }
         return new HtmlString($html . '</div>');
     }
@@ -327,53 +327,53 @@ HTML);
         ], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_UNESCAPED_UNICODE);
 
         $csvBtn = $showCsv
-            ? "<button @click=\"csv('{$csvFilename}')\" style=\"padding:0.375rem 0.75rem;background:#f3f4f6;border:1px solid #d1d5db;border-radius:0.375rem;font-size:0.8125rem;cursor:pointer\">↓ CSV</button>"
+            ? "<button @click=\"csv('{$csvFilename}')\" class=\"px-3 py-1.5 bg-gray-100 dark:bg-gray-700 border border-gray-300 dark:border-gray-600 rounded text-xs text-gray-700 dark:text-gray-300 cursor-pointer\">↓ CSV</button>"
             : '';
 
         $searchBar = $showSearch ? <<<HTML
-  <div style="display:flex;align-items:center;gap:0.5rem;margin-bottom:0.75rem;flex-wrap:wrap">
+  <div class="flex items-center gap-2 mb-3 flex-wrap">
     <input type="text" x-model.debounce.400ms="search" @input="doSearch()"
            placeholder="Поиск..."
-           style="flex:1;min-width:200px;padding:0.375rem 0.75rem;border:1px solid #d1d5db;border-radius:0.375rem;font-size:0.875rem">
+           class="flex-1 min-w-48 px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500">
     <select x-model.number="perPage" @change="page=1"
-            style="padding:0.375rem 0.5rem;border:1px solid #d1d5db;border-radius:0.375rem;font-size:0.875rem">
+            class="px-2 py-1.5 border border-gray-300 dark:border-gray-600 rounded text-sm bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100">
       <option value="25">25 / стр.</option>
       <option value="50">50 / стр.</option>
       <option value="100">100 / стр.</option>
     </select>
-    <span style="font-size:0.75rem;color:#6b7280;white-space:nowrap" x-text="total+' строк'"></span>
+    <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap" x-text="total+' строк'"></span>
     {$csvBtn}
   </div>
 HTML : '';
 
         $filtersHtml = $showFilters ? <<<'HTML'
-  <div style="display:flex;align-items:center;gap:1rem;margin-bottom:0.75rem;flex-wrap:wrap;font-size:0.8125rem;color:#6b7280">
-    <label style="display:flex;align-items:center;gap:0.375rem">Мин. показов:
+  <div class="flex items-center gap-4 mb-3 flex-wrap text-sm text-gray-500 dark:text-gray-400">
+    <label class="flex items-center gap-1.5">Мин. показов:
       <input type="number" x-model.number="minImpr" min="0" @input="page=1"
-             style="width:70px;padding:0.25rem 0.5rem;border:1px solid #d1d5db;border-radius:0.25rem"></label>
-    <label style="display:flex;align-items:center;gap:0.375rem">Позиция от:
+             class="w-16 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"></label>
+    <label class="flex items-center gap-1.5">Позиция от:
       <input type="number" x-model.number="minPos" min="0" max="100" step="0.1" @input="page=1"
-             style="width:60px;padding:0.25rem 0.5rem;border:1px solid #d1d5db;border-radius:0.25rem"></label>
-    <label style="display:flex;align-items:center;gap:0.375rem">до:
+             class="w-14 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"></label>
+    <label class="flex items-center gap-1.5">до:
       <input type="number" x-model.number="maxPos" min="0" max="999" step="0.1" @input="page=1"
-             style="width:60px;padding:0.25rem 0.5rem;border:1px solid #d1d5db;border-radius:0.25rem"></label>
-    <label style="display:flex;align-items:center;gap:0.375rem">Мин. CTR %:
+             class="w-14 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"></label>
+    <label class="flex items-center gap-1.5">Мин. CTR %:
       <input type="number" x-model.number="minCtr" min="0" max="100" step="0.1" @input="page=1"
-             style="width:60px;padding:0.25rem 0.5rem;border:1px solid #d1d5db;border-radius:0.25rem"></label>
+             class="w-14 px-2 py-1 border border-gray-300 dark:border-gray-600 rounded bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 text-sm"></label>
     <button @click="minImpr=0;minPos=0;maxPos=999;minCtr=0;page=1"
-            style="padding:0.25rem 0.5rem;border:1px solid #d1d5db;border-radius:0.25rem;cursor:pointer;background:#fff">Сброс</button>
+            class="px-2 py-1 border border-gray-300 dark:border-gray-600 rounded cursor-pointer bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300 text-sm">Сброс</button>
   </div>
 HTML : '';
 
         $pagination = $showPagination ? <<<'HTML'
-  <div x-show="totalPages>1" style="display:flex;align-items:center;justify-content:space-between;margin-top:0.75rem">
+  <div x-show="totalPages>1" class="flex items-center justify-between mt-3">
     <button @click="page=Math.max(1,page-1)" :disabled="page===1"
-            :style="page===1?'opacity:0.4;cursor:default':'';"
-            style="padding:0.375rem 0.75rem;border:1px solid #d1d5db;border-radius:0.375rem;cursor:pointer;font-size:0.875rem">← Назад</button>
-    <span style="font-size:0.875rem;color:#6b7280" x-text="'Стр. '+page+' из '+totalPages+' ('+total+' строк)'"></span>
+            :class="page===1?'opacity-40 cursor-default':''"
+            class="px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded cursor-pointer text-sm bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300">← Назад</button>
+    <span class="text-sm text-gray-500 dark:text-gray-400" x-text="'Стр. '+page+' из '+totalPages+' ('+total+' строк)'"></span>
     <button @click="page=Math.min(totalPages,page+1)" :disabled="page===totalPages"
-            :style="page===totalPages?'opacity:0.4;cursor:default':'';"
-            style="padding:0.375rem 0.75rem;border:1px solid #d1d5db;border-radius:0.375rem;cursor:pointer;font-size:0.875rem">Вперёд →</button>
+            :class="page===totalPages?'opacity-40 cursor-default':''"
+            class="px-3 py-1.5 border border-gray-300 dark:border-gray-600 rounded cursor-pointer text-sm bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-300">Вперёд →</button>
   </div>
 HTML : '';
 
@@ -382,26 +382,30 @@ HTML : '';
 <div x-data='gscTable({$cfg})'>
 {$searchBar}
 {$filtersHtml}
-<div style="overflow-x:auto;border:1px solid #e5e7eb;border-radius:0.5rem">
-  <table style="width:100%;border-collapse:collapse">
-    <thead style="background:#f9fafb">
+<div class="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg">
+  <table class="w-full border-collapse">
+    <thead class="bg-gray-50 dark:bg-gray-800">
       <tr>
         <template x-for="h in headers" :key="h.key">
-          <th @click="sort(h.key)" :style="'padding:0.625rem 0.75rem;font-size:0.75rem;font-weight:600;color:#374151;text-transform:uppercase;cursor:pointer;white-space:nowrap;border-bottom:2px solid #e5e7eb;user-select:none;text-align:'+(h.num?'right':'left')">
+          <th @click="sort(h.key)"
+              class="px-3 py-2.5 text-xs font-semibold text-gray-600 dark:text-gray-300 uppercase cursor-pointer whitespace-nowrap border-b-2 border-gray-200 dark:border-gray-700 select-none"
+              :class="{'text-right': h.num, 'text-left': !h.num}">
             <span x-text="h.label"></span>
-            <span x-show="sortCol===h.key" x-text="sortDir==='asc'?'↑':'↓'" style="color:#6366f1;margin-left:2px"></span>
+            <span x-show="sortCol===h.key" x-text="sortDir==='asc'?'↑':'↓'" class="text-indigo-500 dark:text-indigo-400 ml-0.5"></span>
           </th>
         </template>
       </tr>
     </thead>
     <tbody>
       <template x-if="paged.length===0">
-        <tr><td :colspan="headers.length" style="padding:1.5rem;text-align:center;color:#9ca3af;font-size:0.875rem">Нет данных за выбранный период</td></tr>
+        <tr><td :colspan="headers.length" class="p-6 text-center text-gray-400 dark:text-gray-500 text-sm">Нет данных за выбранный период</td></tr>
       </template>
       <template x-for="(row,ri) in paged" :key="ri">
-        <tr :style="ri%2===0?'background:#fff':'background:#f9fafb'">
+        <tr class="border-b border-gray-100 dark:border-gray-800"
+            :class="ri%2===0?'bg-white dark:bg-gray-900':'bg-gray-50 dark:bg-gray-800/60'">
           <template x-for="h in headers" :key="h.key">
-            <td :style="'padding:0.5rem 0.75rem;font-size:0.875rem;color:#374151;border-bottom:1px solid #f3f4f6;'+(h.num?'text-align:right;':'')+(h.tr!==false?'max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;':'')"
+            <td class="px-3 py-2 text-sm text-gray-700 dark:text-gray-200"
+                :class="{'text-right': h.num, 'max-w-xs overflow-hidden text-ellipsis whitespace-nowrap': h.tr!==false}"
                 :title="h.tr!==false?String(row[h.key]!=null?row[h.key]:''):''"
                 x-html="row[h.dk||h.key]!=null?String(row[h.dk||h.key]):'—'">
             </td>
@@ -428,7 +432,7 @@ HTML);
                     SUM(position*impressions)/NULLIF(SUM(impressions),0) as position')
                 ->groupBy('query')->orderByDesc('clicks')->limit(500)->get();
         } catch (\Throwable) {
-            return new HtmlString('<span style="color:#9ca3af;font-size:0.875rem">Нет данных</span>');
+            return new HtmlString('<span class="text-sm text-gray-400 dark:text-gray-500">Нет данных</span>');
         }
 
         $mapped = $rows->map(fn ($r) => [
@@ -468,7 +472,7 @@ HTML);
                 ->groupBy('page', 'entity_type', 'entity_id')
                 ->orderByDesc('clicks')->limit(300)->get();
         } catch (\Throwable) {
-            return new HtmlString('<span style="color:#9ca3af;font-size:0.875rem">Нет данных</span>');
+            return new HtmlString('<span class="text-sm text-gray-400 dark:text-gray-500">Нет данных</span>');
         }
 
         $mapped = $rows->map(function ($r) {
@@ -516,7 +520,7 @@ HTML);
                 ->selectRaw('country, SUM(clicks) as clicks, SUM(impressions) as impressions')
                 ->groupBy('country')->orderByDesc('clicks')->limit(50)->get();
         } catch (\Throwable) {
-            return new HtmlString('<span style="color:#9ca3af;font-size:0.875rem">Нет данных</span>');
+            return new HtmlString('<span class="text-sm text-gray-400 dark:text-gray-500">Нет данных</span>');
         }
 
         $totalClicks = $rows->sum('clicks');
@@ -551,7 +555,7 @@ HTML);
                 ->selectRaw('device, SUM(clicks) as clicks, SUM(impressions) as impressions')
                 ->groupBy('device')->orderByDesc('clicks')->limit(10)->get();
         } catch (\Throwable) {
-            return new HtmlString('<span style="color:#9ca3af;font-size:0.875rem">Нет данных</span>');
+            return new HtmlString('<span class="text-sm text-gray-400 dark:text-gray-500">Нет данных</span>');
         }
 
         $totalClicks = $rows->sum('clicks');
@@ -582,7 +586,7 @@ HTML);
                 ->where('gsc_setting_id', $setting->id)
                 ->orderByDesc('id')->limit(30)->get();
         } catch (\Throwable) {
-            return new HtmlString('<span style="color:#9ca3af;font-size:0.875rem">Нет данных</span>');
+            return new HtmlString('<span class="text-sm text-gray-400 dark:text-gray-500">Нет данных</span>');
         }
 
         $mapped = $rows->map(fn ($r) => [
@@ -595,7 +599,7 @@ HTML);
             'd_rows'   => number_format((int)($r->rows_imported ?? 0), 0, '.', ' '),
             'started'  => $r->started_at ? Carbon::parse($r->started_at)->format('d.m H:i') : '—',
             'error'    => $r->error_message
-                ? '<span style="color:#ef4444;font-size:0.75rem" title="' . htmlspecialchars($r->error_message, ENT_QUOTES) . '">'
+                ? '<span class="text-xs text-red-600 dark:text-red-400" title="' . htmlspecialchars($r->error_message, ENT_QUOTES) . '">'
                   . htmlspecialchars(mb_substr($r->error_message, 0, 100), ENT_QUOTES) . '</span>'
                 : '',
         ])->toArray();
@@ -622,17 +626,22 @@ HTML);
             default    => null,
         };
         if (!$url) return '—';
-        return '<a href="' . $url . '" target="_blank" style="color:#6366f1;text-decoration:none" title="Редактировать">✏</a>';
+        return '<a href="' . $url . '" target="_blank" class="text-indigo-600 dark:text-indigo-400 hover:underline" title="Редактировать">✏</a>';
     }
 
     private function syncStatusBadge(string $status): string
     {
-        return match ($status) {
-            'completed' => '<span style="display:inline-block;padding:0.125rem 0.5rem;border-radius:9999px;background:#dcfce7;color:#15803d;font-size:0.75rem;font-weight:600">Завершён</span>',
-            'running'   => '<span style="display:inline-block;padding:0.125rem 0.5rem;border-radius:9999px;background:#fef9c3;color:#854d0e;font-size:0.75rem;font-weight:600">В работе</span>',
-            'failed'    => '<span style="display:inline-block;padding:0.125rem 0.5rem;border-radius:9999px;background:#fee2e2;color:#991b1b;font-size:0.75rem;font-weight:600">Ошибка</span>',
-            default     => '<span style="display:inline-block;padding:0.125rem 0.5rem;border-radius:9999px;background:#f3f4f6;color:#6b7280;font-size:0.75rem">' . htmlspecialchars($status) . '</span>',
+        $cls = match ($status) {
+            'completed' => 'bg-green-100 dark:bg-green-900/40 text-green-700 dark:text-green-400',
+            'running'   => 'bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-400',
+            'failed'    => 'bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-400',
+            default     => 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300',
         };
+        $lbl = match ($status) {
+            'completed' => 'Завершён', 'running' => 'В работе', 'failed' => 'Ошибка',
+            default     => htmlspecialchars($status),
+        };
+        return "<span class=\"inline-block px-2 py-0.5 rounded-full text-xs font-semibold {$cls}\">{$lbl}</span>";
     }
 
     private static function countryName(string $code): string

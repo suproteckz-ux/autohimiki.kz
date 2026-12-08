@@ -133,9 +133,9 @@ class SeoProductResource extends Resource
                             }
 
                             $status = match($draft->status) {
-                                'published' => '<span style="color:#16a34a;font-weight:600">✓ Опубликован</span>',
-                                'draft'     => '<span style="color:#d97706;font-weight:600">⚠ Есть неопубликованный черновик</span>',
-                                default     => '<span style="color:#6b7280">' . e($draft->status) . '</span>',
+                                'published' => '<span class="text-green-600 dark:text-green-400 font-semibold">✓ Опубликован</span>',
+                                'draft'     => '<span class="text-amber-600 dark:text-amber-400 font-semibold">⚠ Есть неопубликованный черновик</span>',
+                                default     => '<span class="text-gray-500 dark:text-gray-400">' . e($draft->status) . '</span>',
                             };
 
                             $rows = [
@@ -146,7 +146,7 @@ class SeoProductResource extends Resource
                                 ['Создан',           $draft->created_at?->format('d.m.Y H:i') ?? '—'],
                             ];
 
-                            $html = '<div style="margin-bottom:0.5rem">' . $status . '</div>';
+                            $html = '<div class="mb-2">' . $status . '</div>';
                             $html .= '<dl class="grid grid-cols-2 gap-x-6 gap-y-1 text-sm max-w-2xl">';
                             foreach ($rows as [$label, $value]) {
                                 $html .= '<dt class="text-gray-500">' . e($label) . '</dt>'
