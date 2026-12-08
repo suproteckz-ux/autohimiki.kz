@@ -26,7 +26,11 @@ class GscSyncService
     private const GSC_MAX_MONTHS   = 16;
     private const INCREMENTAL_DAYS = 5;
     private const ROW_LIMIT        = 25000;
-    private const LOCK_TTL         = 7200; // 2 hours
+    private const LOCK_TTL         = 7200; // 2 hours — for direct / CLI invocations
+    // Queue jobs use JOB_LOCK_TTL so the lock expires between job timeout and retry_after:
+    //   timeout = 280s  <  JOB_LOCK_TTL = 330s  <  retry_after = 360s
+    // This lets the next retry re-acquire the lock and continue from checkpoint.
+    private const JOB_LOCK_TTL     = 330;
 
     // Shared page-streaming constants (pages, queries, page×query)
     private const PQ_PAGE_SIZE   = 1000;   // GSC API rows per single-day request
@@ -63,11 +67,12 @@ class GscSyncService
      * @param callable $progress  fn(string $date, int $daySaved, int $totalSaved, int $peakMem): void
      */
     /**
-     * Route a single named dimension to the appropriate standalone sync method.
-     * Used by SyncGscDimensionJob to run per-dimension recovery jobs from the queue.
+     * Route a single named dimension to a standalone sync using JOB_LOCK_TTL (330 s).
+     * Called from SyncGscDimensionJob so the lock expires before retry_after (360 s),
+     * allowing the next attempt to re-acquire it and resume from checkpoint.
      *
-     * Supported dims: page, query, page_query.
-     * daily/country/device require a full sync (runInitialSync) and return null.
+     * Supports all 6 dimensions. daily / country / device are small batch syncs
+     * (< 30 s, no checkpoint). page / query / page_query use day-by-day checkpoints.
      */
     public function runDimensionSync(
         GscSetting $setting,
@@ -75,11 +80,60 @@ class GscSyncService
         int        $months = self::GSC_MAX_MONTHS,
         bool       $resume = true,
     ): ?GscSyncLog {
+        $ps   = self::PQ_PAGE_SIZE;
+        $jTtl = self::JOB_LOCK_TTL;
+
         return match ($dim) {
-            'page'       => $this->runPageStatsSync($setting, $months, self::PQ_PAGE_SIZE, $resume),
-            'query'      => $this->runQueryStatsSync($setting, $months, self::PQ_PAGE_SIZE, $resume),
-            'page_query' => $this->runPageQuerySync($setting, $months, self::PQ_PAGE_SIZE, $resume),
-            default      => null,
+            'page' => $this->runStandaloneSync(
+                $setting, $months, $ps, $resume, null,
+                type:    'page_stats',
+                lockKey: 'gsc_ps_sync_' . $setting->id,
+                ckptKey: $this->psCheckpointKey($setting->id),
+                syncFn:  fn ($f, $t) => $this->syncPages($setting, $f, $t, $ps, null, useCheckpoint: true),
+                lockTtl: $jTtl,
+            ),
+            'query' => $this->runStandaloneSync(
+                $setting, $months, $ps, $resume, null,
+                type:    'query_stats',
+                lockKey: 'gsc_qs_sync_' . $setting->id,
+                ckptKey: $this->qsCheckpointKey($setting->id),
+                syncFn:  fn ($f, $t) => $this->syncQueries($setting, $f, $t, $ps, null, useCheckpoint: true),
+                lockTtl: $jTtl,
+            ),
+            'page_query' => $this->runStandaloneSync(
+                $setting, $months, $ps, $resume, null,
+                type:    'page_query',
+                lockKey: 'gsc_pq_sync_' . $setting->id,
+                ckptKey: $this->pqCheckpointKey($setting->id),
+                syncFn:  fn ($f, $t) => $this->syncPageQueries($setting, $f, $t, $ps, null, useCheckpoint: true),
+                lockTtl: $jTtl,
+            ),
+            // daily / country / device: small batch, no checkpoint, always full re-sync
+            'daily' => $this->runStandaloneSync(
+                $setting, $months, $ps, false, null,
+                type:    'daily',
+                lockKey: 'gsc_daily_sync_' . $setting->id,
+                ckptKey: '',
+                syncFn:  fn ($f, $t) => $this->syncDaily($setting, $f, $t),
+                lockTtl: $jTtl,
+            ),
+            'country' => $this->runStandaloneSync(
+                $setting, $months, $ps, false, null,
+                type:    'country',
+                lockKey: 'gsc_country_sync_' . $setting->id,
+                ckptKey: '',
+                syncFn:  fn ($f, $t) => $this->syncCountries($setting, $f, $t),
+                lockTtl: $jTtl,
+            ),
+            'device' => $this->runStandaloneSync(
+                $setting, $months, $ps, false, null,
+                type:    'device',
+                lockKey: 'gsc_device_sync_' . $setting->id,
+                ckptKey: '',
+                syncFn:  fn ($f, $t) => $this->syncDevices($setting, $f, $t),
+                lockTtl: $jTtl,
+            ),
+            default => null,
         };
     }
 
@@ -293,13 +347,14 @@ class GscSyncService
         string $lockKey,
         string $ckptKey,
         callable $syncFn,
+        int $lockTtl = self::LOCK_TTL,
     ): GscSyncLog {
         $dateTo   = Carbon::today()->subDays(2)->toDateString();
         $dateFrom = Carbon::today()->subMonths($months)->toDateString();
 
         $this->markStaleSyncLogs($setting);
 
-        $lock = Cache::lock($lockKey, self::LOCK_TTL);
+        $lock = Cache::lock($lockKey, $lockTtl);
         if (!$lock->get()) {
             return GscSyncLog::create([
                 'gsc_setting_id' => $setting->id,
