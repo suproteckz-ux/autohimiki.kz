@@ -679,7 +679,7 @@ PROMPT;
             ->get(['entity_type', 'entity_id', 'model', 'input_tokens', 'output_tokens', 'cost_usd', 'prompt_version', 'duration_ms', 'created_at'])
             ->toArray();
 
-        return $this->toCsv(['Тип сущности', 'ID', 'Модель', 'Вход. токены', 'Исх. токены', 'Стоимость', 'Версия промпта', 'Длительность ms', 'Дата'], $rows, 'AI_USAGE.csv');
+        return $this->toCsv(['Тип сущности', 'ID', 'Модель', 'Вход. токены', 'Исх. токены', 'Стоимость', 'Версия промпта', 'Длительность ms', 'Дата'], $rows, 'AI_USAGE.csv', 'period');
     }
 
     private function exportErrorsStr(): string
@@ -1032,7 +1032,7 @@ PROMPT;
 
     // ─── CSV helper (small datasets) ──────────────────────────────────
 
-    private function toCsv(array $headers, array $rows, string $filename = ''): string
+    private function toCsv(array $headers, array $rows, string $filename = '', string $scope = 'full_history'): string
     {
         $handle = fopen('php://temp', 'r+');
         fprintf($handle, "\xEF\xBB\xBF");
@@ -1050,7 +1050,7 @@ PROMPT;
 
         if ($filename) {
             $this->rowCounts[$filename]  = count($rows);
-            $this->dataRanges[$filename] = ['scope' => 'full_history', 'min_date' => null, 'max_date' => null];
+            $this->dataRanges[$filename] = ['scope' => $scope, 'min_date' => null, 'max_date' => null];
         }
 
         return $content;

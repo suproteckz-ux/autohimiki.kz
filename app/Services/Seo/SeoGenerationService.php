@@ -4,11 +4,13 @@ namespace App\Services\Seo;
 
 use App\Exceptions\BudgetLimitException;
 use App\Models\AiUsageLog;
+use App\Models\GscSetting;
 use App\Models\SeoDraft;
 use App\Models\SeoAiSetting;
 use App\Models\SeoGenerationBatch;
 use App\Models\SeoPageSetting;
 use App\Models\SeoRevision;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -23,20 +25,20 @@ class SeoGenerationService
      *
      * @throws \RuntimeException if generation fails
      */
-    public function generateForProduct(int $productId, bool $overwritePublished = false, ?\Closure $cancelCheck = null): SeoDraft
+    public function generateForProduct(int $productId, bool $overwritePublished = false, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): SeoDraft
     {
         $lock = Cache::lock('seo-product-' . $productId, 60);
         if (!$lock->get()) {
             throw new \RuntimeException("Генерация SEO для товара #{$productId} уже выполняется. Повторите позже.");
         }
         try {
-            return $this->doGenerateForProduct($productId, $overwritePublished, $cancelCheck);
+            return $this->doGenerateForProduct($productId, $overwritePublished, $cancelCheck, $rejectionReason);
         } finally {
             $lock->release();
         }
     }
 
-    private function doGenerateForProduct(int $productId, bool $overwritePublished, ?\Closure $cancelCheck = null): SeoDraft
+    private function doGenerateForProduct(int $productId, bool $overwritePublished, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): SeoDraft
     {
         $this->checkCostLimits();
 
@@ -45,8 +47,10 @@ class SeoGenerationService
             ->leftJoin('categories as c', 'c.id', '=', 'p.category_id')
             ->where('p.id', $productId)
             ->select(
-                'p.id', 'p.name', 'p.description', 'p.attributes',
+                'p.id', 'p.name', 'p.slug', 'p.sku', 'p.description', 'p.attributes',
+                'p.in_stock', 'p.quantity',
                 'p.meta_title', 'p.meta_description', 'p.h1', 'p.seo_text',
+                'p.brand_id',
                 'b.name as brand',
                 'c.name as category',
             )
@@ -76,6 +80,12 @@ class SeoGenerationService
                 : $product->category;
         }
 
+        // Brand extraction fallback: try to identify brand from name/description when brand_id is null
+        $brand = $product->brand;
+        if (!$brand && empty($product->brand_id)) {
+            $brand = $this->extractBrandFromText($product->name, $product->description);
+        }
+
         // Build existing SEO for context (don't overwrite, just pass as reference)
         $existingSeo = null;
         if ($product->meta_title || $product->meta_description || $product->h1) {
@@ -86,18 +96,27 @@ class SeoGenerationService
             ]);
         }
 
+        // Load GSC data for this product page (last 28 days)
+        $gscData = $this->loadGscDataForProduct($productId);
+
         $productData = [
             'name'          => $product->name,
             'id'            => $product->id,
-            'brand'         => $product->brand,
+            'sku'           => $product->sku,
+            'brand'         => $brand,
+            'brand_source'  => $product->brand ? 'structured' : ($brand ? 'extracted' : null),
             'category'      => $product->category ?? '',
             'category_path' => $categoryPath ?? '',
             'description'   => $product->description,
             'existing_seo'  => $existingSeo,
             'attributes'    => $product->attributes,
+            'in_stock'      => (bool) $product->in_stock,
+            'quantity'      => (int) ($product->quantity ?? 0),
+            'gsc_stats'     => $gscData['stats'] ?? null,
+            'gsc_queries'   => $gscData['queries'] ?? [],
         ];
 
-        $result = $this->ai->generateProductSeo($productData, $cancelCheck);
+        $result = $this->ai->generateProductSeo($productData, $cancelCheck, $rejectionReason);
 
         $warnings    = (array) ($result['warnings'] ?? []);
         $missingInfo = (array) ($result['missing_information'] ?? []);
@@ -566,6 +585,129 @@ class SeoGenerationService
             return SeoAiSetting::current()->model;
         } catch (\Throwable) {
             return config('seo.ai.model', 'gpt-4o-mini');
+        }
+    }
+
+    /**
+     * Load GSC stats and top queries for a product page from gsc_page_stats /
+     * gsc_page_query_stats. Returns empty arrays when GSC is not configured or
+     * the product has no GSC data yet — generation must proceed without it.
+     *
+     * @return array{stats: array|null, queries: array}
+     */
+    private function loadGscDataForProduct(int $productId): array
+    {
+        try {
+            $gscId = GscSetting::where('is_active', true)->value('id');
+            if (!$gscId) {
+                return ['stats' => null, 'queries' => []];
+            }
+
+            $since = Carbon::today()->subDays(28)->toDateString();
+
+            // Aggregate page-level stats for the last 28 days
+            $stats = DB::table('gsc_page_stats')
+                ->where('gsc_setting_id', $gscId)
+                ->where('entity_type', 'product')
+                ->where('entity_id', (string) $productId)
+                ->where('date', '>=', $since)
+                ->selectRaw(
+                    'SUM(clicks) as clicks, SUM(impressions) as impressions,
+                     SUM(clicks)/NULLIF(SUM(impressions),0)*100 as ctr,
+                     SUM(impressions*position)/NULLIF(SUM(impressions),0) as position'
+                )
+                ->first();
+
+            // No GSC data for this product yet
+            if ($stats === null || $stats->impressions === null) {
+                return ['stats' => null, 'queries' => []];
+            }
+
+            // Get the canonical page URL to query the page×query table
+            $pageUrl = DB::table('gsc_page_stats')
+                ->where('gsc_setting_id', $gscId)
+                ->where('entity_type', 'product')
+                ->where('entity_id', (string) $productId)
+                ->value('page');
+
+            $queries = [];
+            if ($pageUrl) {
+                $rows = DB::table('gsc_page_query_stats')
+                    ->where('gsc_setting_id', $gscId)
+                    ->where('page', $pageUrl)
+                    ->where('date', '>=', $since)
+                    ->groupBy('query')
+                    ->selectRaw(
+                        'query, SUM(clicks) as clicks, SUM(impressions) as impressions,
+                         SUM(clicks)/NULLIF(SUM(impressions),0)*100 as ctr,
+                         SUM(impressions*position)/NULLIF(SUM(impressions),0) as position'
+                    )
+                    ->orderByDesc('impressions')
+                    ->limit(10)
+                    ->get();
+
+                foreach ($rows as $row) {
+                    $queries[] = [
+                        'query'       => $row->query,
+                        'clicks'      => (int)   $row->clicks,
+                        'impressions' => (int)   $row->impressions,
+                        'ctr'         => round((float) $row->ctr, 1),
+                        'position'    => round((float) $row->position, 1),
+                    ];
+                }
+            }
+
+            return [
+                'stats' => [
+                    'clicks'      => (int)   $stats->clicks,
+                    'impressions' => (int)   $stats->impressions,
+                    'ctr'         => round((float) $stats->ctr, 1),
+                    'position'    => round((float) $stats->position, 1),
+                ],
+                'queries' => $queries,
+            ];
+        } catch (\Throwable $e) {
+            Log::info('SeoGenerationService: GSC data load skipped', ['product_id' => $productId, 'error' => $e->getMessage()]);
+            return ['stats' => null, 'queries' => []];
+        }
+    }
+
+    /**
+     * Try to identify a brand from product name / description when no structured brand_id exists.
+     * Only returns a brand when the match is unambiguous (exactly one brand matched, length >= 3).
+     * Returns null if no confident match — never invents a brand.
+     */
+    private function extractBrandFromText(?string $name, ?string $description): ?string
+    {
+        if (!$name) {
+            return null;
+        }
+
+        try {
+            $brands = Cache::remember('seo:brand-names', 3600, fn () =>
+                DB::table('brands')
+                    ->whereNotNull('name')
+                    ->where('name', '!=', '')
+                    ->where('name', '!=', 'No brand')
+                    ->where(DB::raw('CHAR_LENGTH(name)'), '>=', 3)
+                    ->pluck('name')
+                    ->toArray()
+            );
+
+            $haystack = mb_strtolower($name . ' ' . ($description ?? ''));
+            $matched  = [];
+
+            foreach ($brands as $brand) {
+                $escaped = preg_quote(mb_strtolower($brand), '/');
+                if (preg_match('/(?<![a-zа-яёa-z0-9])' . $escaped . '(?![a-zа-яё0-9])/ui', $haystack)) {
+                    $matched[] = $brand;
+                }
+            }
+
+            // Only trust an unambiguous single match
+            return count($matched) === 1 ? $matched[0] : null;
+        } catch (\Throwable) {
+            return null;
         }
     }
 }

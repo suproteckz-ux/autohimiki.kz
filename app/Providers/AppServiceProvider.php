@@ -8,6 +8,8 @@ use App\Models\Product;
 use App\Observers\BrandObserver;
 use App\Observers\CategoryObserver;
 use App\Observers\ProductObserver;
+use App\Services\Seo\OpenAiSeoProvider;
+use App\Services\Seo\SeoAiProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
@@ -18,7 +20,7 @@ class AppServiceProvider extends ServiceProvider
 {
     public function register(): void
     {
-        //
+        $this->app->bind(SeoAiProvider::class, OpenAiSeoProvider::class);
     }
 
     public function boot(): void

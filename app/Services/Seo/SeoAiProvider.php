@@ -15,7 +15,7 @@ interface SeoAiProvider
      *   editorial_description:string, primary_keyword:string, secondary_keywords:string[],
      *   search_intent:string, warnings:string[], missing_information:string[]}
      */
-    public function generateProductSeo(array $productData, ?\Closure $cancelCheck = null): array;
+    public function generateProductSeo(array $productData, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): array;
 
     /**
      * Generate SEO content for a category page.
@@ -23,9 +23,10 @@ interface SeoAiProvider
      * @param array         $categoryData  Keys: name, path, product_count, sample_products,
      *   top_brands, price_min_kzt, price_max_kzt, subcategories
      * @param \Closure|null $cancelCheck   Optional closure — called before each API attempt.
+     * @param string|null   $rejectionReason  Reason the previous attempt was rejected; passed for retry context.
      * @return array{seo_title:string, meta_description:string, h1:string,
      *   editorial_description:string, primary_keyword:string, secondary_keywords:string[],
      *   search_intent:string, warnings:string[], missing_information:string[]}
      */
-    public function generateCategorySeo(array $categoryData, ?\Closure $cancelCheck = null): array;
+    public function generateCategorySeo(array $categoryData, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): array;
 }

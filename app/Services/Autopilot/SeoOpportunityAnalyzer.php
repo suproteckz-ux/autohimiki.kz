@@ -102,12 +102,16 @@ class SeoOpportunityAnalyzer
             return $results;
         }
 
+        // In-stock boost: products currently in stock get higher priority
+        // (OOS products may still be optimized but are deprioritized)
+        $inStockMultiplier = $this->resolveInStockMultiplier($row->entity_type, $row->entity_id);
+
         // Scenario A: Low CTR (enough impressions but low CTR)
         if ($impressions >= $this->setting->min_impressions_low_ctr && $position <= 20) {
             $expectedCtr = $this->expectedCtr($position);
             if ($ctr < $expectedCtr * 0.6) { // below 60% of expected → low CTR
                 $ctrGap = round(($expectedCtr - $ctr) * 100, 1);
-                $score  = $this->priorityScore($impressions, 1.5, $ctrGap);
+                $score  = $this->priorityScore($impressions, 1.5 * $inStockMultiplier, $ctrGap);
                 $results[] = array_merge($base, [
                     'scenario'       => 'low_ctr',
                     'priority_score' => $score,
@@ -123,7 +127,7 @@ class SeoOpportunityAnalyzer
             && $position <= $this->setting->position_growth_max
         ) {
             $distanceToTop3 = max(0, $position - 3.0);
-            $score = $this->priorityScore($impressions, 1.3, $distanceToTop3 * 2);
+            $score = $this->priorityScore($impressions, 1.3 * $inStockMultiplier, $distanceToTop3 * 2);
             $results[] = array_merge($base, [
                 'scenario'       => 'position_growth',
                 'priority_score' => $score,
@@ -136,7 +140,7 @@ class SeoOpportunityAnalyzer
             $gapQueries = array_filter($queries, fn ($q) => ($q['impressions'] ?? 0) >= 20 && ($q['ctr'] ?? 1) < 0.015);
             if (count($gapQueries) >= 2) {
                 $totalGapImpressions = array_sum(array_column($gapQueries, 'impressions'));
-                $score = $this->priorityScore($totalGapImpressions, 1.0, 5);
+                $score = $this->priorityScore($totalGapImpressions, 1.0 * $inStockMultiplier, 5);
                 $results[] = array_merge($base, [
                     'scenario'       => 'keyword_gap',
                     'priority_score' => $score,
@@ -150,7 +154,7 @@ class SeoOpportunityAnalyzer
         // Scenario D: Performance decline
         $decline = $this->checkDecline($row->entity_type, $row->entity_id, $row->page);
         if ($decline !== null) {
-            $score = $this->priorityScore($impressions, 1.4, $decline['severity']);
+            $score = $this->priorityScore($impressions, 1.4 * $inStockMultiplier, $decline['severity']);
             $results[] = array_merge($base, [
                 'scenario'       => 'performance_drop',
                 'priority_score' => $score,
@@ -329,6 +333,36 @@ class SeoOpportunityAnalyzer
     {
         $base = min(log10(max($impressions, 1)) * 15, 40);
         return min(100, round(($base + $urgencyBonus) * $scenarioWeight, 2));
+    }
+
+    /**
+     * Return a priority multiplier based on product stock status.
+     * In-stock products receive a 1.2× boost; OOS products use 1.0×.
+     * Non-product entities always get 1.0× (no stock concept applies).
+     */
+    private function resolveInStockMultiplier(string $entityType, string $entityId): float
+    {
+        if ($entityType !== 'product') {
+            return 1.0;
+        }
+
+        try {
+            $product = DB::table('products')
+                ->where('id', $entityId)
+                ->select('in_stock', 'quantity')
+                ->first();
+
+            if ($product === null) {
+                return 1.0;
+            }
+
+            $inStock = (bool) $product->in_stock;
+            $qty     = (int) ($product->quantity ?? 0);
+
+            return ($inStock || $qty > 0) ? 1.2 : 1.0;
+        } catch (\Throwable) {
+            return 1.0;
+        }
     }
 
     private function pct(float $value): string

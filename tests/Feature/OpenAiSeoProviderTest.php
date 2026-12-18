@@ -391,7 +391,7 @@ class OpenAiSeoProviderTest extends TestCase
         $this->app->bind(\App\Services\Seo\SeoAiProvider::class, function () use (&$capturedData) {
             return new class($capturedData) implements \App\Services\Seo\SeoAiProvider {
                 public function __construct(private &$captured) {}
-                public function generateProductSeo(array $d, ?\Closure $c = null): array {
+                public function generateProductSeo(array $d, ?\Closure $c = null, ?string $r = null): array {
                     $this->captured = $d;
                     return [
                         'seo_title' => 'T', 'meta_description' => 'D', 'h1' => 'H',
@@ -400,7 +400,7 @@ class OpenAiSeoProviderTest extends TestCase
                         'warnings' => [], 'missing_information' => [],
                     ];
                 }
-                public function generateCategorySeo(array $d, ?\Closure $c = null): array {
+                public function generateCategorySeo(array $d, ?\Closure $c = null, ?string $r = null): array {
                     return ['seo_title' => '', 'meta_description' => '', 'h1' => '',
                         'editorial_description' => '', 'primary_keyword' => '',
                         'secondary_keywords' => [], 'search_intent' => 'commercial',

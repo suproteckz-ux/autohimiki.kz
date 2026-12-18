@@ -74,16 +74,16 @@ class OpenAiSeoProvider implements SeoAiProvider
         $this->temperature = 0.3;
     }
 
-    public function generateProductSeo(array $productData, ?\Closure $cancelCheck = null): array
+    public function generateProductSeo(array $productData, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): array
     {
-        $prompt    = $this->buildProductPrompt($productData);
+        $prompt    = $this->buildProductPrompt($productData, $rejectionReason);
         $systemMsg = $this->customProductPrompt ?? $this->defaultProductSystemPrompt();
         return $this->callApi($prompt, $systemMsg, 'product', (string) ($productData['id'] ?? null), $productData, $cancelCheck);
     }
 
-    public function generateCategorySeo(array $categoryData, ?\Closure $cancelCheck = null): array
+    public function generateCategorySeo(array $categoryData, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): array
     {
-        $prompt    = $this->buildCategoryPrompt($categoryData);
+        $prompt    = $this->buildCategoryPrompt($categoryData, $rejectionReason);
         $systemMsg = $this->customCategoryPrompt ?? $this->defaultCategorySystemPrompt();
         return $this->callApi($prompt, $systemMsg, 'category', 'category-' . ($categoryData['id'] ?? 'unknown'), $categoryData, $cancelCheck);
     }
@@ -307,9 +307,16 @@ class OpenAiSeoProvider implements SeoAiProvider
 ТРЕБОВАНИЯ К ЯЗЫКУ И СТИЛЮ:
 - Русский язык, грамотный, естественный, без шаблонных фраз
 - Целевой рынок: Казахстан, г. Алматы
-- НЕ придумывай бренды, характеристики, цены, гарантии или технические данные, которых нет в исходных данных
-- НЕ добавляй текст "No brand" в SEO-контент — если бренда нет, просто опусти
 - Пиши конкретно о товаре, избегай размытых обобщений
+
+ОБЯЗАТЕЛЬНОЕ СОХРАНЕНИЕ ДАННЫХ ТОВАРА:
+- ВСЕГДА включай бренд (если передан) в seo_title и h1
+- ВСЕГДА включай артикул/SKU в seo_title или meta_description, если он информативен (не набор случайных символов)
+- ВСЕГДА сохраняй технические характеристики: объём, вязкость, допуски, стандарты, совместимость — ТОЧНО как в данных товара
+- НИКОГДА не заменяй конкретные факты (вязкость 5W-40, объём 4л, допуск MB 229.5) общими описаниями
+- НИКОГДА не добавляй характеристики, гарантии, допуски или сертификаты, которых нет в переданных данных
+- НИКОГДА не придумывай совместимость с автомобилями, если это не указано в данных
+- НЕ добавляй текст "No brand" в SEO-контент — если бренда нет, просто опусти
 
 ЗАПРЕЩЁННЫЕ ФРАЗЫ (не использовать нигде):
 - "лучшая цена", "самая низкая цена", "отличная цена"
@@ -321,13 +328,18 @@ class OpenAiSeoProvider implements SeoAiProvider
 - "заказывайте прямо сейчас", "не пропустите шанс", "успейте купить"
 - "высокое качество", "отличное качество" (без подтверждённых фактов)
 
+ЕСЛИ ЕСТЬ ДАННЫЕ GOOGLE SEARCH CONSOLE:
+- Интегрируй реальные поисковые запросы естественно — не злоупотребляй
+- Если запросы содержат специфические термины — включи их в primary_keyword или secondary_keywords
+- НЕ включай запросы которые явно не относятся к данному товару
+
 ПРОТИВОРЕЧИЯ: если в данных товара есть противоречие (например, в названии «60×80 см», а в описании «80×60»), добавь в поле warnings конкретное предупреждение.
 
 ТРЕБОВАНИЯ К ПОЛЯМ:
-- seo_title: 50–70 символов, конкретный товар + бренд (если есть) + Autohimiki.kz; не копировать h1
-- meta_description: 120–160 символов, 2–3 ключевых параметра + мягкий призыв к действию
-- h1: 30–80 символов, понятный покупателю заголовок страницы товара
-- editorial_description: 100–300 слов — что это, зачем нужно, ключевые особенности; только из подтверждённых данных
+- seo_title: 50–70 символов; бренд + модель/название + ключевая характеристика + Autohimiki.kz; не копировать h1
+- meta_description: 120–160 символов, 2–3 ключевых технических параметра + мягкий призыв к действию
+- h1: 30–80 символов, понятный покупателю заголовок с конкретными параметрами
+- editorial_description: 100–300 слов — что это, технические особенности, применение; ТОЛЬКО из подтверждённых данных
 - primary_keyword: главный поисковый запрос под этот товар
 - secondary_keywords: 2–5 дополнительных запросов
 - search_intent: "commercial" / "informational" / "navigational"
@@ -375,7 +387,7 @@ PROMPT;
     // Prompt builders
     // ─────────────────────────────────────────────────────────────────
 
-    private function buildProductPrompt(array $data): string
+    private function buildProductPrompt(array $data, ?string $rejectionReason = null): string
     {
         $brand = ($data['brand'] ?? null) && ($data['brand'] !== 'No brand') ? $data['brand'] : null;
 
@@ -385,8 +397,15 @@ PROMPT;
             'ID: '        . ($data['id'] ?? ''),
         ];
 
+        if (!empty($data['sku'])) {
+            $lines[] = 'Артикул (SKU): ' . $data['sku'];
+        }
         if ($brand) {
-            $lines[] = 'Бренд: ' . $brand;
+            $brandLine = 'Бренд: ' . $brand;
+            if (($data['brand_source'] ?? 'structured') === 'extracted') {
+                $brandLine .= ' (определён из названия — проверьте корректность)';
+            }
+            $lines[] = $brandLine;
         }
         if (!empty($data['category'])) {
             $lines[] = 'Основная категория: ' . $data['category'];
@@ -394,6 +413,14 @@ PROMPT;
         if (!empty($data['category_path'])) {
             $lines[] = 'Иерархия категорий: ' . $data['category_path'];
         }
+
+        // Stock status
+        $inStock  = $data['in_stock'] ?? null;
+        $quantity = (int) ($data['quantity'] ?? 0);
+        if ($inStock !== null) {
+            $lines[] = 'Наличие: ' . ($inStock ? "В наличии ({$quantity} шт.)" : 'Нет в наличии');
+        }
+
         if (!empty($data['description'])) {
             $lines[] = 'Описание: ' . mb_substr($data['description'], 0, 800);
         }
@@ -417,10 +444,31 @@ PROMPT;
             }
         }
 
+        // GSC stats for this page (last 28 days)
+        if (!empty($data['gsc_stats'])) {
+            $s = $data['gsc_stats'];
+            $lines[] = '';
+            $lines[] = 'ДАННЫЕ GOOGLE SEARCH CONSOLE (28 дней):';
+            $lines[] = "Показы: {$s['impressions']}, Клики: {$s['clicks']}, CTR: {$s['ctr']}%, Позиция: {$s['position']}";
+        }
+        if (!empty($data['gsc_queries'])) {
+            $lines[] = 'Топ поисковые запросы страницы (запрос → показы, клики):';
+            foreach (array_slice($data['gsc_queries'], 0, 10) as $q) {
+                $lines[] = "  «{$q['query']}» → {$q['impressions']} показов, {$q['clicks']} кликов";
+            }
+        }
+
+        // Rejection context for retry
+        if ($rejectionReason) {
+            $lines[] = '';
+            $lines[] = 'ПРИЧИНА ОТКЛОНЕНИЯ ПРЕДЫДУЩЕЙ ПОПЫТКИ (учти при генерации):';
+            $lines[] = $rejectionReason;
+        }
+
         return implode("\n", $lines);
     }
 
-    private function buildCategoryPrompt(array $data): string
+    private function buildCategoryPrompt(array $data, ?string $rejectionReason = null): string
     {
         $lines = [
             'КАТЕГОРИЯ ДЛЯ SEO-ОПТИМИЗАЦИИ:',
@@ -446,6 +494,12 @@ PROMPT;
         }
         if (!empty($data['sample_products'])) {
             $lines[] = 'Примеры товаров (от дешёвых): ' . implode(', ', array_slice((array) $data['sample_products'], 0, 8));
+        }
+
+        if ($rejectionReason) {
+            $lines[] = '';
+            $lines[] = 'ПРИЧИНА ОТКЛОНЕНИЯ ПРЕДЫДУЩЕЙ ПОПЫТКИ (учти при генерации):';
+            $lines[] = $rejectionReason;
         }
 
         return implode("\n", $lines);
