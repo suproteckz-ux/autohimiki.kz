@@ -339,8 +339,105 @@ class SeoAh05RegressionTest extends TestCase
     }
 
     // ══════════════════════════════════════════════════════════════════
+    // §6 — Low-quality filter: finds formally complete but bad SEO
+    // ══════════════════════════════════════════════════════════════════
+
+    public function test_low_quality_filter_includes_items_with_internal_codes(): void
+    {
+        // Category with a valid but internal-code-tainted meta_title
+        DB::table('categories')->insertGetId([
+            'name'             => 'Тест low-quality cat',
+            'slug'             => 'lq-cat-01',
+            'is_active'        => 1,
+            'sort_order'       => 0,
+            'meta_title'       => 'Масло РТ-00000386 5W-40 — Autohimiki.kz', // internal code → blocking error
+            'meta_description' => 'Купить масло в Алматы. Доставка по Казахстану.',
+            'h1'               => 'Масло 5W-40',
+            'created_at'       => now(),
+            'updated_at'       => now(),
+        ]);
+
+        // Another category with clean SEO — should NOT be included
+        DB::table('categories')->insertGetId([
+            'name'             => 'Чистая категория',
+            'slug'             => 'clean-cat-01',
+            'is_active'        => 1,
+            'sort_order'       => 0,
+            'meta_title'       => 'Liqui Moly 5W-40 — Autohimiki.kz',
+            'meta_description' => 'Купить масло Liqui Moly в Алматы. Доставка по Казахстану.',
+            'h1'               => 'Liqui Moly 5W-40 4л',
+            'created_at'       => now(),
+            'updated_at'       => now(),
+        ]);
+
+        $page = new \App\Filament\Resources\SeoGenerationBatchResource\Pages\ListSeoGenerationBatches();
+        $ids  = $this->invokeGetItemIds($page, 'category', 'low_quality', null, false);
+
+        $titles = DB::table('categories')
+            ->whereIn('id', $ids)
+            ->pluck('slug')
+            ->toArray();
+
+        $this->assertContains('lq-cat-01', $titles, 'Category with internal code should be in low_quality batch');
+        $this->assertNotContains('clean-cat-01', $titles, 'Category with clean SEO should NOT be in low_quality batch');
+    }
+
+    public function test_low_quality_filter_excludes_empty_field_items_handled_by_partial(): void
+    {
+        // Category with missing h1 — belongs to 'partial' mode, NOT 'low_quality'
+        DB::table('categories')->insertGetId([
+            'name'             => 'Пустой H1 кат',
+            'slug'             => 'missing-h1-cat',
+            'is_active'        => 1,
+            'sort_order'       => 0,
+            'meta_title'       => 'Нормальный Title — Autohimiki.kz',
+            'meta_description' => 'Нормальное описание категории для Алматы. Доставка по Казахстану.',
+            'h1'               => '', // empty — belongs to partial filter
+            'created_at'       => now(),
+            'updated_at'       => now(),
+        ]);
+
+        $page = new \App\Filament\Resources\SeoGenerationBatchResource\Pages\ListSeoGenerationBatches();
+        $ids  = $this->invokeGetItemIds($page, 'category', 'low_quality', null, false);
+
+        $slugs = DB::table('categories')->whereIn('id', $ids)->pluck('slug')->toArray();
+        $this->assertNotContains('missing-h1-cat', $slugs,
+            'Category with empty h1 (partial mode item) must NOT appear in low_quality filter');
+    }
+
+    public function test_brand_extraction_does_not_modify_brands_or_products_tables(): void
+    {
+        $catId = $this->seedCategory();
+
+        // Count rows before
+        $brandCountBefore   = DB::table('brands')->count();
+        $productCountBefore = DB::table('products')->count();
+        $pivotCountBefore   = DB::table('products')->whereNotNull('brand_id')->count();
+
+        $seoGen = app(\App\Services\Seo\SeoGenerationService::class);
+        $draft  = $seoGen->generateForCategory($catId);
+
+        // Counts must be identical after
+        $this->assertEquals($brandCountBefore,   DB::table('brands')->count(),
+            'brands table row count must not change after extractBrandsFromCategoryProducts');
+        $this->assertEquals($productCountBefore, DB::table('products')->count(),
+            'products table row count must not change');
+        $this->assertEquals($pivotCountBefore,   DB::table('products')->whereNotNull('brand_id')->count(),
+            'products.brand_id assignments must not change');
+
+        $this->assertNotNull($draft, 'Draft should be created');
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     // Helpers
     // ══════════════════════════════════════════════════════════════════
+
+    private function invokeGetItemIds(object $page, string $type, string $filterMode, ?int $catId, bool $overwrite): array
+    {
+        $ref = new \ReflectionMethod($page, 'getItemIds');
+        $ref->setAccessible(true);
+        return $ref->invoke($page, $type, $filterMode, $catId, $overwrite);
+    }
 
     private function seedCategory(): int
     {

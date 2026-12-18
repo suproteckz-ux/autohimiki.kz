@@ -7,6 +7,7 @@ use App\Jobs\GenerateCategorySeoJob;
 use App\Jobs\GenerateProductSeoJob;
 use App\Models\AiUsageLog;
 use App\Models\SeoGenerationBatch;
+use App\Services\Seo\SeoQualityValidator;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Radio;
@@ -47,10 +48,11 @@ class ListSeoGenerationBatches extends ListRecords
                     Radio::make('filter_mode')
                         ->label('Охват')
                         ->options([
-                            'no_seo'     => 'Только без SEO (meta_title пустой)',
-                            'partial'    => 'Частично заполненное SEO (нет title, desc или h1)',
-                            'all_active' => 'Все активные',
-                            'by_category'=> 'Товары выбранной категории (только для товаров)',
+                            'no_seo'      => 'Только без SEO (meta_title пустой)',
+                            'partial'     => 'Частично заполненное SEO (нет title, desc или h1)',
+                            'low_quality' => 'Низкое качество (есть блокирующие ошибки в SEO)',
+                            'all_active'  => 'Все активные',
+                            'by_category' => 'Товары выбранной категории (только для товаров)',
                         ])
                         ->default('no_seo')
                         ->required()
@@ -170,6 +172,10 @@ class ListSeoGenerationBatches extends ListRecords
 
     private function getItemIds(string $type, string $filterMode, ?int $catId, bool $overwrite): array
     {
+        if ($filterMode === 'low_quality') {
+            return $this->getLowQualityIds($type, $overwrite);
+        }
+
         if ($type === 'category') {
             $q = DB::table('categories')->where('is_active', 1);
             if ($filterMode === 'no_seo') {
@@ -221,12 +227,60 @@ class ListSeoGenerationBatches extends ListRecords
         return $q->pluck('id')->map(fn ($id) => (int) $id)->toArray();
     }
 
+    /**
+     * Find items whose live SEO fields (in products/categories table) have blocking
+     * validation errors — formally non-empty but qualitatively broken.
+     * Excludes items already covered by partial/no_seo modes (empty fields).
+     */
+    private function getLowQualityIds(string $type, bool $overwrite): array
+    {
+        $validator = new SeoQualityValidator();
+        $table     = $type === 'category' ? 'categories' : 'products';
+        $entity    = $type;
+
+        // Only check items with ALL three fields non-empty (empty items belong to no_seo/partial)
+        $rows = DB::table($table)
+            ->where('is_active', 1)
+            ->whereNotNull('meta_title')->where('meta_title', '!=', '')
+            ->whereNotNull('meta_description')->where('meta_description', '!=', '')
+            ->whereNotNull('h1')->where('h1', '!=', '')
+            ->select('id', 'meta_title', 'meta_description', 'h1')
+            ->get();
+
+        $ids = [];
+        foreach ($rows as $row) {
+            $result = $validator->validate([
+                'meta_title'       => $row->meta_title,
+                'meta_description' => $row->meta_description,
+                'h1'               => $row->h1,
+            ], $entity);
+            if (!empty($result['errors'])) {
+                $ids[] = (int) $row->id;
+            }
+        }
+
+        if (!$overwrite && !empty($ids)) {
+            // Exclude items that already have a published complete draft
+            $published = DB::table('seo_drafts')
+                ->where('entity_type', $entity)
+                ->where('status', 'published')
+                ->whereIn('entity_id', array_map('strval', $ids))
+                ->pluck('entity_id')
+                ->map(fn ($v) => (int) $v)
+                ->toArray();
+            $ids = array_values(array_diff($ids, $published));
+        }
+
+        return $ids;
+    }
+
     private function buildFilterDescription(string $type, string $filterMode, ?int $catId): string
     {
         $typeLabel = $type === 'product' ? 'Товары' : 'Категории';
         $modeLabel = match ($filterMode) {
             'no_seo'      => 'без SEO',
             'partial'     => 'с частичным SEO',
+            'low_quality' => 'с блокирующими ошибками SEO (низкое качество)',
             'by_category' => 'категория #' . $catId,
             'all_active'  => 'все активные',
             default       => $filterMode,
