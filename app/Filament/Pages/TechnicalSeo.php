@@ -151,19 +151,19 @@ class TechnicalSeo extends Page
                             $status = $active ? '✓ Подключён' : '✗ Отключён';
 
                             try {
-                                $lastSubmit = SeoTechLog::where('type', 'gsc_sitemap_submit')->latest()->first();
-                                $submitInfo = $lastSubmit
-                                    ? 'Последняя отправка: ' . $lastSubmit->created_at->diffForHumans()
-                                      . ' (' . ($lastSubmit->details['status'] ?? 'unknown') . ')'
-                                    : 'Sitemap ещё не отправлялся';
+                                $lastAttempt = SeoTechLog::where('type', 'gsc_sitemap_submit')->latest()->first();
+                                $lastSuccess = SeoTechLog::where('type', 'gsc_sitemap_submit')
+                                    ->latest()->limit(100)->get()
+                                    ->first(fn ($l) => ($l->details['status'] ?? '') === 'submitted');
+                                $submitHtml = $this->renderSubmitStatus($lastAttempt, $lastSuccess);
                             } catch (\Throwable) {
-                                $submitInfo = '';
+                                $submitHtml = '';
                             }
 
                             return new HtmlString(
                                 "<p class='{$color} font-semibold'>{$status} — " . e($setting->site_url) . "</p>"
-                                . ($submitInfo ? "<p class='text-sm text-gray-500 mt-1'>{$submitInfo}</p>" : '')
-                                . "<p class='text-xs text-gray-400 mt-1'>Scope: webmasters (read-write). Отправка sitemap — еженедельно пн 04:30.</p>"
+                                . $submitHtml
+                                . "<p class='text-xs text-gray-400 mt-2'>Scope: webmasters (read-write). Отправка sitemap — еженедельно пн 04:30.</p>"
                             );
                         }),
                 ]),
@@ -210,5 +210,57 @@ class TechnicalSeo extends Page
                         }),
                 ]),
         ]);
+    }
+
+    private function renderSubmitStatus(?SeoTechLog $lastAttempt, ?SeoTechLog $lastSuccess): string
+    {
+        if (! $lastAttempt) {
+            return "<p class='text-sm text-gray-400 mt-1'>Sitemap ещё не отправлялся.</p>";
+        }
+
+        $status = $lastAttempt->details['status'] ?? null;
+
+        $labels = [
+            'submitted' => ['Успешно отправлен',   'text-green-600'],
+            'failed'    => ['Ошибка отправки',      'text-red-500'],
+            'pending'   => ['Ожидает выполнения',   'text-yellow-500'],
+        ];
+
+        [$label, $labelColor] = $labels[$status] ?? ['Неизвестно', 'text-gray-400'];
+
+        $html = "<p class='text-sm {$labelColor} mt-1'>"
+            . 'Последняя попытка: ' . $lastAttempt->created_at->diffForHumans()
+            . " — {$label}</p>";
+
+        if ($status === 'failed') {
+            $httpCode  = $lastAttempt->details['http_code'] ?? null;
+            $errMsg    = $lastAttempt->details['error'] ?? 'Неизвестная ошибка';
+            $codeLabel = $httpCode
+                ? "HTTP {$httpCode}" . $this->httpErrorDescription($httpCode)
+                : '';
+            $html .= "<p class='text-xs text-red-400 mt-1'>"
+                . ($codeLabel ? "{$codeLabel}: " : '')
+                . e($errMsg) . '</p>';
+        }
+
+        if ($lastSuccess && $status !== 'submitted') {
+            $html .= "<p class='text-xs text-gray-400 mt-1'>Последний успех: "
+                . $lastSuccess->created_at->diffForHumans() . '</p>';
+        }
+
+        return $html;
+    }
+
+    private function httpErrorDescription(?int $code): string
+    {
+        return match ($code) {
+            400 => ' — неверный URL или параметр запроса',
+            401 => ' — срок действия OAuth-токена истёк',
+            403 => ' — недостаточно прав (проверьте OAuth scope webmasters)',
+            404 => ' — сайт не подтверждён в GSC',
+            429 => ' — превышен лимит запросов Google API',
+            500, 502, 503 => ' — ошибка сервера Google',
+            default => '',
+        };
     }
 }

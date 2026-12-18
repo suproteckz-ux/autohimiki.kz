@@ -70,6 +70,10 @@ class GscApiClient
     /**
      * Submit (or re-submit) a sitemap feed to Google Search Console.
      * Requires the webmasters (read-write) OAuth scope.
+     *
+     * Uses send('PUT') with no body — the GSC Sitemaps endpoint is a protobuf
+     * API that returns "Root element must be a message" if any JSON body is sent.
+     * Http::put($url, []) passes an empty {} which triggers that error.
      */
     public function submitSitemap(GscSetting $setting, string $sitemapUrl): void
     {
@@ -81,7 +85,7 @@ class GscApiClient
             fn () => Http::withToken($token)
                 ->connectTimeout(10)
                 ->timeout(20)
-                ->put(self::BASE_URL . "/sites/{$siteUrl}/sitemaps/{$feedUrl}", []),
+                ->send('PUT', self::BASE_URL . "/sites/{$siteUrl}/sitemaps/{$feedUrl}"),
             'sitemaps/submit'
         );
     }
@@ -165,8 +169,9 @@ class GscApiClient
     private function assertSuccess(Response $response, string $endpoint): void
     {
         if (!$response->successful()) {
-            $error = $response->json('error.message') ?? $response->body();
-            throw new \RuntimeException("GSC API error ({$endpoint}): {$error}");
+            $status  = $response->status();
+            $message = $response->json('error.message') ?? $response->body();
+            throw new \RuntimeException("GSC API error ({$endpoint}) HTTP {$status}: {$message}");
         }
     }
 }

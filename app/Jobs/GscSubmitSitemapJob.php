@@ -37,10 +37,22 @@ class GscSubmitSitemapJob implements ShouldQueue
 
         try {
             $client->submitSitemap($setting, $this->sitemapUrl);
-            SeoTechLog::record('gsc_sitemap_submit', 'queue', ['sitemap_url' => $this->sitemapUrl, 'status' => 'submitted']);
+            SeoTechLog::record('gsc_sitemap_submit', 'queue', [
+                'sitemap_url' => $this->sitemapUrl,
+                'status'      => 'submitted',
+            ]);
             Log::info("GSC sitemap submitted: {$this->sitemapUrl}");
         } catch (\Throwable $e) {
-            SeoTechLog::record('gsc_sitemap_submit', 'queue', ['sitemap_url' => $this->sitemapUrl, 'error' => $e->getMessage()]);
+            $httpCode = null;
+            if (preg_match('/HTTP (\d{3})/', $e->getMessage(), $m)) {
+                $httpCode = (int) $m[1];
+            }
+            SeoTechLog::record('gsc_sitemap_submit', 'queue', [
+                'sitemap_url' => $this->sitemapUrl,
+                'status'      => 'failed',
+                'error'       => $e->getMessage(),
+                'http_code'   => $httpCode,
+            ]);
             throw $e;
         }
     }
