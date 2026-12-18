@@ -3,22 +3,26 @@
 **Дата:** 2026-12-18
 **Branch:** main
 **Базовый коммит:** b33ce349 (AH-SEO-04.2, 615 тестов)
-**Статус:** ✅ AH-SEO-05 Этапы 1–3 завершены. Ожидаем разрешения владельца на Deploy.
+**HEAD на origin/main:** `c3c48fe`
+**Статус:** ✅ AH-SEO-05 + AH-SEO-05.1 завершены. Ожидаем Deploy от владельца.
 
 ---
 
-## PHPUnit — фактические результаты (AH-SEO-05)
+## PHPUnit — фактические результаты (AH-SEO-05 + AH-SEO-05.1)
 
 ```
 php artisan test
 
-Tests:    44 failed, 629 passed (7818 assertions)
-Duration: 90s
+Tests:    44 failed, 632 passed (7825 assertions)
+Duration: 82s
 
-SeoAh05RegressionTest (AH-SEO-05): 14/14 ✅
-Итого новых тестов: +14 (от AH-SEO-04.2 baseline 615).
+SeoAh05RegressionTest (AH-SEO-05 + AH-SEO-05.1): 17/17 ✅
+  - 14 тестов (AH-SEO-05): SeoQualityValidator, GenerateCategorySeoJob, batch, brand extraction
+  - 3 теста  (AH-SEO-05.1): low_quality filter, brand extraction read-only guarantee
+Итого новых тестов: +17 (от AH-SEO-04.2 baseline 615).
 
 44 existing failures — все pre-existing (gsc_settings / GD extension / Ozon / PublicPagesSmoke).
+Нулевых новых регрессий в обоих коммитах.
 ```
 
 ---
