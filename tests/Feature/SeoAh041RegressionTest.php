@@ -188,6 +188,12 @@ class SeoAh041RegressionTest extends TestCase
     {
         Queue::fake();
 
+        AutopilotSetting::current()->update([
+            'is_enabled'        => true,
+            'max_pages_per_day' => 50,
+            'daily_budget_usd'  => 10.0,
+        ]);
+
         $catId = $this->seedCategory();
 
         // Product with no SEO (meta_title = null)
@@ -205,19 +211,21 @@ class SeoAh041RegressionTest extends TestCase
             'updated_at'  => now(),
         ]);
 
-        // Product with existing SEO — must be excluded
+        // Product with existing SEO — must be excluded (all 3 fields populated)
         DB::table('products')->insertGetId([
-            'category_id' => $catId,
-            'name'        => 'Product With Existing SEO',
-            'slug'        => 'product-with-seo-01',
-            'sku'         => 'EXSEO-01',
-            'price'       => 3000.00,
-            'in_stock'    => 1,
-            'quantity'    => 2,
-            'is_active'   => 1,
-            'meta_title'  => 'Existing SEO Title — Autohimiki.kz',
-            'created_at'  => now(),
-            'updated_at'  => now(),
+            'category_id'      => $catId,
+            'name'             => 'Product With Existing SEO',
+            'slug'             => 'product-with-seo-01',
+            'sku'              => 'EXSEO-01',
+            'price'            => 3000.00,
+            'in_stock'         => 1,
+            'quantity'         => 2,
+            'is_active'        => 1,
+            'meta_title'       => 'Existing SEO Title — Autohimiki.kz',
+            'meta_description' => 'Existing SEO description for the product.',
+            'h1'               => 'Existing Product H1',
+            'created_at'       => now(),
+            'updated_at'       => now(),
         ]);
 
         // Inactive product with no SEO — must be excluded (not active)
@@ -272,6 +280,12 @@ class SeoAh041RegressionTest extends TestCase
     public function test_seed_new_products_instock_products_listed_before_oos(): void
     {
         Queue::fake();
+
+        AutopilotSetting::current()->update([
+            'is_enabled'        => true,
+            'max_pages_per_day' => 50,
+            'daily_budget_usd'  => 10.0,
+        ]);
 
         $catId = $this->seedCategory();
 

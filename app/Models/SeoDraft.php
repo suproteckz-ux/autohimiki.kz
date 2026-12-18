@@ -11,7 +11,7 @@ class SeoDraft extends Model
     protected $fillable = [
         'entity_type', 'entity_id',
         'meta_title', 'meta_description', 'h1', 'seo_text',
-        'status', 'ai_generated', 'ai_model',
+        'status', 'ai_generated', 'source', 'ai_model',
         'ai_warnings', 'ai_missing_info', 'has_blocking_warnings',
         'generated_at', 'approved_at', 'approved_by',
     ];

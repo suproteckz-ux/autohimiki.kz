@@ -3,8 +3,10 @@
 namespace App\Filament\Pages;
 
 use App\Models\AiUsageLog;
+use App\Models\AutopilotSetting;
 use App\Models\SeoAiSetting;
 use App\Services\Seo\OpenAiSeoProvider;
+use Illuminate\Support\Facades\Cache;
 use Filament\Actions\Action;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
@@ -87,6 +89,77 @@ class SeoAiSettings extends Page
         $s = $this->getSetting();
 
         return $schema->components([
+            Section::make('Статус автоматической SEO-генерации')
+                ->description('seo:seed-new-products управляется главным выключателем автопилота (SEO Автопилот → Включить). Настройте бюджет там же.')
+                ->schema([
+                    Grid::make(4)->schema([
+                        Placeholder::make('auto_gen_enabled')
+                            ->label('Автогенерация')
+                            ->content(function (): HtmlString {
+                                try {
+                                    $enabled = AutopilotSetting::isEnabled();
+                                } catch (\Throwable) {
+                                    $enabled = false;
+                                }
+                                $color = $enabled ? 'color:#16a34a' : 'color:#dc2626';
+                                $label = $enabled ? '✓ Включена' : '✗ Отключена';
+                                return new HtmlString("<span style=\"{$color};font-weight:600;\">{$label}</span>");
+                            }),
+
+                        Placeholder::make('auto_publish_unified')
+                            ->label('Автопубликация (авто)')
+                            ->content(function (): HtmlString {
+                                try {
+                                    $apPublish = (bool) AutopilotSetting::where('id', 1)->value('auto_publish');
+                                    $aiPublish = (bool) SeoAiSetting::current()->auto_publish_on_success;
+                                    $both  = $apPublish && $aiPublish;
+                                    $color = $both ? 'color:#16a34a' : 'color:#f59e0b';
+                                    $label = $both
+                                        ? '✓ Включена (оба флага)'
+                                        : '— Черновики (один или оба флага выключены)';
+                                    return new HtmlString("<span style=\"{$color};font-weight:500;\">{$label}</span>");
+                                } catch (\Throwable) {
+                                    return new HtmlString('—');
+                                }
+                            }),
+
+                        Placeholder::make('auto_seeded_today')
+                            ->label('Поставлено в очередь сегодня')
+                            ->content(function (): string {
+                                $seededToday = (int) Cache::get('seo:seed:dispatched:' . today()->format('Y-m-d'), 0);
+                                try {
+                                    $max = (int) AutopilotSetting::current()->max_pages_per_day;
+                                } catch (\Throwable) {
+                                    $max = 50;
+                                }
+                                return "{$seededToday} / {$max}";
+                            }),
+
+                        Placeholder::make('auto_budget_guard')
+                            ->label('Бюджет для авто')
+                            ->content(function (): HtmlString {
+                                try {
+                                    $ap = AutopilotSetting::current();
+                                    $s  = $this->getSetting();
+                                    $apDaily   = (float) ($ap->daily_budget_usd   ?? 0);
+                                    $apMonthly = (float) ($ap->monthly_budget_usd ?? 0);
+                                    $aiDaily   = (float) ($s?->daily_limit_usd    ?? 0);
+                                    $aiMonthly = (float) ($s?->monthly_limit_usd  ?? 0);
+                                    $has = $apDaily > 0 || $apMonthly > 0 || $aiDaily > 0 || $aiMonthly > 0;
+                                    if (!$has) {
+                                        return new HtmlString('<span style="color:#dc2626;font-weight:500;">⚠ Не задан — авто заблокировано</span>');
+                                    }
+                                    $budgetLine = $apDaily > 0
+                                        ? '$' . $apDaily . '/день (автопилот)'
+                                        : ($aiDaily > 0 ? '$' . $aiDaily . '/день (AI лимит)' : '$' . $apMonthly . '/мес');
+                                    return new HtmlString('<span style="color:#16a34a;">' . e($budgetLine) . '</span>');
+                                } catch (\Throwable) {
+                                    return new HtmlString('—');
+                                }
+                            }),
+                    ]),
+                ]),
+
             Section::make('Провайдер и ключ')
                 ->description('API ключ хранится в зашифрованном виде и никогда не выводится в HTML.')
                 ->schema([

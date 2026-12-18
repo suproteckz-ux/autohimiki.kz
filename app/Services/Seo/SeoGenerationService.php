@@ -4,6 +4,7 @@ namespace App\Services\Seo;
 
 use App\Exceptions\BudgetLimitException;
 use App\Models\AiUsageLog;
+use App\Models\AutopilotSetting;
 use App\Models\GscSetting;
 use App\Models\SeoDraft;
 use App\Models\SeoAiSetting;
@@ -25,22 +26,39 @@ class SeoGenerationService
      *
      * @throws \RuntimeException if generation fails
      */
-    public function generateForProduct(int $productId, bool $overwritePublished = false, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): SeoDraft
-    {
+    /**
+     * @param string $source 'manual' | 'auto' | 'autopilot'
+     *   'manual'   — triggered by admin UI / batch tool; respects only SeoAiSetting limits.
+     *   'auto'     — triggered by seo:seed-new-products scheduler; requires positive budget,
+     *                respects AutopilotSetting::is_enabled, uses unified publish policy.
+     *   'autopilot'— triggered by autopilot cycle; same guards as 'auto'.
+     */
+    public function generateForProduct(
+        int $productId,
+        bool $overwritePublished = false,
+        ?\Closure $cancelCheck = null,
+        ?string $rejectionReason = null,
+        string $source = 'manual',
+    ): SeoDraft {
         $lock = Cache::lock('seo-product-' . $productId, 60);
         if (!$lock->get()) {
             throw new \RuntimeException("Генерация SEO для товара #{$productId} уже выполняется. Повторите позже.");
         }
         try {
-            return $this->doGenerateForProduct($productId, $overwritePublished, $cancelCheck, $rejectionReason);
+            return $this->doGenerateForProduct($productId, $overwritePublished, $cancelCheck, $rejectionReason, $source);
         } finally {
             $lock->release();
         }
     }
 
-    private function doGenerateForProduct(int $productId, bool $overwritePublished, ?\Closure $cancelCheck = null, ?string $rejectionReason = null): SeoDraft
-    {
-        $this->checkCostLimits();
+    private function doGenerateForProduct(
+        int $productId,
+        bool $overwritePublished,
+        ?\Closure $cancelCheck = null,
+        ?string $rejectionReason = null,
+        string $source = 'manual',
+    ): SeoDraft {
+        $this->checkCostLimits($source);
 
         $product = DB::table('products as p')
             ->leftJoin('brands as b', 'b.id', '=', 'p.brand_id')
@@ -131,6 +149,7 @@ class SeoGenerationService
                 'seo_text'              => $result['editorial_description'] ?? null,
                 'status'                => 'draft',
                 'ai_generated'          => true,
+                'source'                => $source,
                 'ai_model'              => $this->resolvedModel(),
                 'generated_at'          => now(),
                 'ai_warnings'           => !empty($warnings) ? $warnings : null,
@@ -159,8 +178,10 @@ class SeoGenerationService
             Log::info("SEO generation warnings for product #{$productId}", $warnings);
         }
 
-        // Auto-publish when enabled in settings and no blocking warnings
-        if (!$hasBlocking && $this->autoPublishEnabled()) {
+        // Auto-publish when enabled in settings and no blocking warnings.
+        // For 'auto'/'autopilot' sources, both AutopilotSetting::auto_publish AND
+        // SeoAiSetting::auto_publish_on_success must be true (more restrictive wins).
+        if (!$hasBlocking && $this->autoPublishEnabled($source)) {
             try {
                 $this->publishProductDraft($productId, 'auto');
             } catch (\Throwable $e) {
@@ -525,10 +546,21 @@ class SeoGenerationService
         return false;
     }
 
-    private function autoPublishEnabled(): bool
+    /**
+     * Unified publish policy.
+     * 'manual' — SeoAiSetting::auto_publish_on_success only (unchanged behaviour).
+     * 'auto'/'autopilot' — BOTH AutopilotSetting::auto_publish AND
+     *                       SeoAiSetting::auto_publish_on_success must be true.
+     */
+    private function autoPublishEnabled(string $source = 'manual'): bool
     {
         try {
-            return (bool) SeoAiSetting::current()->auto_publish_on_success;
+            $aiPublish = (bool) SeoAiSetting::current()->auto_publish_on_success;
+            if ($source === 'auto' || $source === 'autopilot') {
+                $apPublish = (bool) AutopilotSetting::where('id', 1)->value('auto_publish');
+                return $apPublish && $aiPublish;
+            }
+            return $aiPublish;
         } catch (\Throwable) {
             return false;
         }
@@ -543,7 +575,16 @@ class SeoGenerationService
         }
     }
 
-    private function checkCostLimits(): void
+    /**
+     * @param string $source 'manual' | 'auto' | 'autopilot'
+     *
+     * For 'auto'/'autopilot' sources:
+     *   • Requires at least one positive budget configured (AutopilotSetting or SeoAiSetting).
+     *   • Also enforces AutopilotSetting::daily_budget_usd / monthly_budget_usd.
+     *
+     * For 'manual': only SeoAiSetting limits apply (zero = unlimited, unchanged behaviour).
+     */
+    private function checkCostLimits(string $source = 'manual'): void
     {
         $lock     = Cache::lock('seo-budget-check', 10);
         $acquired = $lock->get();
@@ -551,11 +592,50 @@ class SeoGenerationService
         try {
             $s = SeoAiSetting::current();
 
+            if ($source === 'auto' || $source === 'autopilot') {
+                $ap        = AutopilotSetting::current();
+                $apDaily   = (float) ($ap->daily_budget_usd   ?? 0);
+                $apMonthly = (float) ($ap->monthly_budget_usd ?? 0);
+                $aiDaily   = (float) $s->daily_limit_usd;
+                $aiMonthly = (float) $s->monthly_limit_usd;
+
+                // Auto generation is blocked unless at least one positive budget is configured.
+                if ($apDaily <= 0 && $apMonthly <= 0 && $aiDaily <= 0 && $aiMonthly <= 0) {
+                    throw new BudgetLimitException(
+                        'Автоматическая SEO-генерация заблокирована: не задан положительный бюджет. '
+                        . 'Задайте daily_budget_usd или monthly_budget_usd в настройках автопилота.',
+                        'unconfigured'
+                    );
+                }
+
+                // Check AutopilotSetting-level budgets
+                if ($apDaily > 0) {
+                    $todayCost = AiUsageLog::todayCostUsd();
+                    if ($todayCost >= $apDaily) {
+                        throw new BudgetLimitException(
+                            "Дневной бюджет автопилота \${$apDaily} исчерпан (потрачено \$" . number_format($todayCost, 4) . ').',
+                            'daily'
+                        );
+                    }
+                }
+                if ($apMonthly > 0) {
+                    $monthCost = AiUsageLog::monthCostUsd();
+                    if ($monthCost >= $apMonthly) {
+                        throw new BudgetLimitException(
+                            "Месячный бюджет автопилота \${$apMonthly} исчерпан.",
+                            'monthly'
+                        );
+                    }
+                }
+            }
+
+            // SeoAiSetting limits apply to all sources (zero = unlimited for manual)
             if ((float) $s->daily_limit_usd > 0) {
                 $todayCost = AiUsageLog::todayCostUsd();
                 if ($todayCost >= (float) $s->daily_limit_usd) {
                     throw new BudgetLimitException(
-                        "Дневной лимит расходов \${$s->daily_limit_usd} достигнут (потрачено \$" . number_format($todayCost, 4) . ').'
+                        "Дневной лимит расходов \${$s->daily_limit_usd} достигнут (потрачено \$" . number_format($todayCost, 4) . ').',
+                        'daily'
                     );
                 }
             }
@@ -564,7 +644,8 @@ class SeoGenerationService
                 $monthCost = AiUsageLog::monthCostUsd();
                 if ($monthCost >= (float) $s->monthly_limit_usd) {
                     throw new BudgetLimitException(
-                        "Месячный лимит расходов \${$s->monthly_limit_usd} достигнут."
+                        "Месячный лимит расходов \${$s->monthly_limit_usd} достигнут.",
+                        'monthly'
                     );
                 }
             }

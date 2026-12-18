@@ -1,22 +1,23 @@
-# CHECKPOINT — AH-SEO-04 / AH-SEO-04.1: Качество AI, EffectivenessMonitor, Автопилот, Pre-Deploy
+# CHECKPOINT — AH-SEO-04 / AH-SEO-04.1 / AH-SEO-04.2: Качество AI, EffectivenessMonitor, Автопилот, Pre-Deploy, Unified Automation Control
 **Дата:** 2026-12-18
 **Branch:** main
 **Базовый коммит:** 2375a3d (AH-SEO-03.2, 140 тестов)
-**Статус:** ✅ AH-SEO-04 + AH-SEO-04.1 завершены. Ожидаем разрешения владельца на Deploy.
+**Статус:** ✅ AH-SEO-04 + AH-SEO-04.1 + AH-SEO-04.2 завершены. Ожидаем разрешения владельца на Deploy.
 
 ---
 
-## PHPUnit — фактические результаты (AH-SEO-04.1)
+## PHPUnit — фактические результаты (AH-SEO-04.2)
 
 ```
 php artisan test
 
-Tests:    44 failed, 595 passed (7756 assertions)
-Duration: 82s
+Tests:    44 failed, 615 passed (7793 assertions)
+Duration: 83s
 
 SeoAh04RegressionTest  (AH-SEO-04):   10/10 ✅
 SeoAh041RegressionTest (AH-SEO-04.1): 16/16 ✅
-Итого новых тестов добавлено: +26 (от AH-SEO-03.2 baseline).
+SeoAh042RegressionTest (AH-SEO-04.2): 20/20 ✅
+Итого новых тестов добавлено: +46 (от AH-SEO-03.2 baseline).
 
 44 existing failures — все pre-existing (подтверждено в AH-SEO-03.2 CHECKPOINT):
   - KaspiForceRefreshApiTest (GD extension not installed)
@@ -114,6 +115,85 @@ SEO-поля (`meta_title`, `meta_description`, `h1`, `seo_text`) никогда
 
 `storage/framework/cache/.gitkeep`, `storage/framework/testing/.gitkeep`,
 `storage/framework/views/.gitkeep` — восстановлены после случайного удаления.
+
+---
+
+## AH-SEO-04.2 — Unified Automation Control
+
+### Задача
+Команда `seo:seed-new-products` и `GenerateProductSeoJob` не проверяли `is_enabled`,
+`auto_publish`, бюджеты и дневные лимиты. Автоматическая генерация могла запускаться
+при выключенном автопилоте, нулевом бюджете, превышении дневного лимита.
+
+### Реализованные изменения
+
+**§2 · Главный переключатель (`is_enabled`)**
+- `GenerateProductSeoJob` (source='auto'): первая проверка — `AutopilotSetting::isEnabled()`.
+  Если `false` → `$this->delete(); return` (не тратит AI).
+- `SeoSeedNewProducts`: Gate 1 — если `is_enabled=false` и не `--dry-run` → abort.
+
+**§3 · Единая политика публикации**
+- `SeoGenerationService::autoPublishEnabled(string $source)`:
+  - `auto`/`autopilot`: требует ОБА флага — `AutopilotSetting::auto_publish` И `SeoAiSetting::auto_publish_on_success`
+  - `manual`: только `SeoAiSetting::auto_publish_on_success` (поведение не изменилось)
+
+**§4 · Бюджетный сторож**
+- `BudgetLimitException` расширен свойством `period: 'daily'|'monthly'|'unconfigured'`
+- `SeoGenerationService::checkCostLimits(string $source)`:
+  - Для auto: если нет ни одного положительного бюджета → `throw BudgetLimitException(..., 'unconfigured')`
+  - Дополнительно проверяет `AutopilotSetting::daily_budget_usd` и `monthly_budget_usd`
+- `GenerateProductSeoJob`: `monthly`/`unconfigured` → `delete()` без повтора; `daily`+auto без дневного бюджета → `delete()` без повтора
+- `SeoSeedNewProducts`: Gate 2 — если нет положительного бюджета → abort
+
+**§5 · Улучшенная дедупликация**
+- `GenerateProductSeoJob` (source='auto'): пропускает товары с pending/draft черновиком < 24 ч
+- `SeoSeedNewProducts`: исключает товары через `SeoDraft` (pending/draft < 24 ч) ДО диспатча
+- Команда теперь проверяет ВСЕ три SEO-поля (`meta_title`, `meta_description`, `h1`), а не только `meta_title`
+
+**§6 · Дневной лимит (Gate 3)**
+- Cache-счётчик `seo:seed:dispatched:{Y-m-d}` сохраняется между запусками планировщика
+- Если `seededToday >= max_pages_per_day` → abort (не диспатчит повторно в тот же день)
+- `--dry-run` не обновляет счётчик
+
+**§7 · UI статус (Filament)**
+- `SeoAiSettings` Filament page: новая секция «Статус автоматической SEO-генерации»
+  - `is_enabled` (зелёный/красный)
+  - Статус единой политики публикации (оба флага)
+  - Количество диспатченных сегодня / max_pages_per_day
+  - Предупреждение о нулевом бюджете
+
+**§8 · Новая миграция**
+- `2026_12_18_000001_add_source_to_seo_drafts` — добавляет `source VARCHAR(20) NULL` в `seo_drafts`
+- `SeoDraft::$fillable` обновлён
+
+**§9 · Параметр `source`**
+- `SeoSeedNewProducts` диспатчит с `source: 'auto'`
+- `GenerateProductSeoJob::$source` — сохраняется в `SeoDraft::source`
+
+### Тесты (SeoAh042RegressionTest — 20 тестов)
+
+| Секция | Тест | Статус |
+|--------|------|--------|
+| §2 Main switch | test_auto_job_is_deleted_when_autopilot_disabled | ✅ |
+| §2 | test_manual_job_runs_when_autopilot_disabled | ✅ |
+| §2 | test_seed_command_skips_when_autopilot_disabled | ✅ |
+| §2 | test_autopilot_disabled_after_dispatch_drops_job_before_ai_call | ✅ |
+| §3 Publish policy | test_auto_job_creates_draft_when_auto_publish_false | ✅ |
+| §3 | test_auto_publish_requires_both_flags | ✅ |
+| §3 | test_auto_publish_disabled_after_dispatch_prevents_publication | ✅ |
+| §3 | test_manual_job_uses_only_seo_ai_setting_for_publish | ✅ |
+| §4 Budget | test_auto_seed_command_skips_when_no_budget_configured | ✅ |
+| §4 | test_auto_generation_service_throws_unconfigured_when_no_budget | ✅ |
+| §4 | test_monthly_budget_exhaustion_does_not_requeue_job | ✅ |
+| §4 | test_daily_budget_exhaustion_without_configured_budget_drops_auto_job | ✅ |
+| §4 | test_daily_budget_exhaustion_with_configured_budget_requeues_auto_job | ✅ |
+| §4 | test_source_is_saved_to_seo_draft | ✅ |
+| §5 Dedup | test_auto_job_skips_product_with_recent_pending_draft | ✅ |
+| §5 | test_seed_command_excludes_products_with_recent_drafts | ✅ |
+| §5 | test_seed_command_includes_products_with_incomplete_seo | ✅ |
+| §6 Daily cap | test_seed_command_respects_daily_cap_on_rerun | ✅ |
+| §6 | test_seed_command_dispatches_with_auto_source | ✅ |
+| §6 | test_seed_dry_run_does_not_update_daily_counter | ✅ |
 
 ---
 
@@ -255,16 +335,43 @@ public function register(): void
 | `app/Services/Autopilot/SeoOpportunityAnalyzer.php` | `resolveInStockMultiplier()` + применение к сценариям A/B/C/D |
 | `app/Services/Autopilot/WeeklyReportExporter.php` | `toCsv()` принимает `$scope`; AI_USAGE.csv → 'period' |
 
-### Новые файлы
+### Новые файлы (AH-SEO-04 / 04.1)
 | Файл | Описание |
 |------|----------|
-| `tests/Feature/SeoAh04RegressionTest.php` | 8 регрессионных тестов для AH-SEO-04 |
+| `tests/Feature/SeoAh04RegressionTest.php` | 10 регрессионных тестов для AH-SEO-04 |
+| `tests/Feature/SeoAh041RegressionTest.php` | 16 регрессионных тестов для AH-SEO-04.1 |
+| `app/Console/Commands/SeoSeedNewProducts.php` | Команда поиска товаров без SEO и диспатча |
+| `app/Console/Commands/GscRecoverStaleLogs.php` | Команда восстановления зависших GSC-логов |
+
+### Изменённые файлы (AH-SEO-04.2)
+| Файл | Что изменено |
+|------|-------------|
+| `app/Exceptions/BudgetLimitException.php` | Добавлен `period: 'daily'\|'monthly'\|'unconfigured'` |
+| `app/Models/SeoDraft.php` | `'source'` добавлен в `$fillable` |
+| `app/Services/Seo/SeoGenerationService.php` | `$source` параметр, `checkCostLimits()`, `autoPublishEnabled()` unified |
+| `app/Jobs/GenerateProductSeoJob.php` | `$source` параметр, Gate 1, dedup, BudgetLimitException handler |
+| `app/Console/Commands/SeoSeedNewProducts.php` | 3 gates (is_enabled, budget, daily cap), all-3-fields check, Cache counter |
+| `app/Filament/Pages/SeoAiSettings.php` | Секция «Статус автоматической SEO-генерации» |
+| `tests/Feature/SeoAh041RegressionTest.php` | Исправлены 2 регрессии: AutopilotSetting + budget setup |
+
+### Новые файлы (AH-SEO-04.2)
+| Файл | Описание |
+|------|----------|
+| `database/migrations/2026_12_18_000001_add_source_to_seo_drafts.php` | `source VARCHAR(20) NULL` в `seo_drafts` |
+| `tests/Feature/SeoAh042RegressionTest.php` | 20 регрессионных тестов для AH-SEO-04.2 |
 
 ---
 
 ## Список миграций
 
-AH-SEO-04 не добавляет новых миграций. Все схемы таблиц существуют с AH-SEO-02/03.
+### AH-SEO-04 / 04.1
+Нет новых миграций. Все схемы таблиц существуют с AH-SEO-02/03.
+
+### AH-SEO-04.2
+```bash
+php artisan migrate
+# 2026_12_18_000001_add_source_to_seo_drafts — ADD COLUMN source VARCHAR(20) NULL AFTER ai_generated
+```
 
 ---
 

@@ -4,7 +4,9 @@ namespace App\Jobs;
 
 use App\Exceptions\BatchCancelledException;
 use App\Exceptions\BudgetLimitException;
+use App\Models\AutopilotSetting;
 use App\Models\SeoDraft;
+use App\Models\SeoAiSetting;
 use App\Models\SeoGenerationBatch;
 use App\Services\Seo\SeoGenerationService;
 use Illuminate\Bus\Queueable;
@@ -22,15 +24,31 @@ class GenerateProductSeoJob implements ShouldQueue
     public int $tries   = 2;
     public int $timeout = 300;
 
+    /**
+     * @param string $source 'auto' | 'manual'
+     *   'auto'   — dispatched by seo:seed-new-products (scheduler).
+     *              Respects AutopilotSetting::is_enabled, requires positive budget,
+     *              and uses the unified publish policy.
+     *   'manual' — dispatched by admin UI / batch tool.
+     *              Bypasses the is_enabled gate and zero-budget guard.
+     */
     public function __construct(
-        public readonly int  $productId,
-        public readonly bool $overwritePublished = false,
-        public readonly ?int $batchId = null,
+        public readonly int    $productId,
+        public readonly bool   $overwritePublished = false,
+        public readonly ?int   $batchId = null,
+        public readonly string $source = 'auto',
     ) {}
 
     public function handle(SeoGenerationService $seoGen): void
     {
-        // Check for batch cancellation before doing any work
+        // Gate: auto jobs re-check the master switch even if it changed after dispatch
+        if ($this->source === 'auto' && !AutopilotSetting::isEnabled()) {
+            Log::info("GenerateProductSeoJob: dropped — autopilot is_enabled=false [product #{$this->productId}]");
+            $this->delete();
+            return;
+        }
+
+        // Batch control
         if ($this->batchId) {
             $batchStatus = SeoGenerationBatch::where('id', $this->batchId)->value('status');
             if ($batchStatus === 'cancelled') {
@@ -43,11 +61,25 @@ class GenerateProductSeoJob implements ShouldQueue
             }
         }
 
-        $existing = SeoDraft::forEntity('product', (string) $this->productId)->orderByDesc('created_at')->first();
+        $existing = SeoDraft::forEntity('product', (string) $this->productId)
+            ->orderByDesc('created_at')
+            ->first();
 
-        // Skip products with COMPLETE published SEO when not forced
+        // Deduplication — always skip complete+published (unless forced by manual override)
         if (!$this->overwritePublished && $existing?->status === 'published' && $existing->isComplete()) {
-            Log::info("GenerateProductSeoJob: skipped complete published SEO for product #{$this->productId}");
+            Log::info("GenerateProductSeoJob: skipped complete published SEO [product #{$this->productId}]");
+            $this->updateBatch('skipped');
+            return;
+        }
+
+        // Auto: additionally skip if a recent (< 24 h) pending/draft exists
+        if ($this->source === 'auto'
+            && $existing
+            && in_array($existing->status, ['draft', 'pending'], true)
+            && $existing->generated_at
+            && $existing->generated_at->gt(now()->subHours(24))
+        ) {
+            Log::info("GenerateProductSeoJob: skipped — recent draft exists [product #{$this->productId}, status={$existing->status}]");
             $this->updateBatch('skipped');
             return;
         }
@@ -58,19 +90,48 @@ class GenerateProductSeoJob implements ShouldQueue
             : null;
 
         try {
-            $seoGen->generateForProduct($this->productId, cancelCheck: $cancelCheck);
+            $seoGen->generateForProduct(
+                $this->productId,
+                overwritePublished: $this->overwritePublished,
+                cancelCheck:        $cancelCheck,
+                source:             $this->source,
+            );
             $this->updateBatch('success');
             $this->updateBatchCost();
         } catch (BatchCancelledException) {
-            Log::info("GenerateProductSeoJob: batch cancelled mid-generation for product #{$this->productId}");
+            Log::info("GenerateProductSeoJob: batch cancelled mid-generation [product #{$this->productId}]");
             $this->updateBatch('skipped');
-        } catch (BudgetLimitException) {
-            Log::info("GenerateProductSeoJob: budget limit hit for product #{$this->productId}, re-queuing for tomorrow");
+        } catch (BudgetLimitException $e) {
+            Log::info("GenerateProductSeoJob: budget limit hit [product #{$this->productId}] period={$e->period} — {$e->getMessage()}");
+
+            // Monthly or unconfigured: never retry (would fail again the next day)
+            if ($e->period === 'monthly' || $e->period === 'unconfigured') {
+                $this->delete();
+                return;
+            }
+
+            // Daily exhausted — re-queue to tomorrow only when it makes sense
+            if ($this->source === 'auto') {
+                // Auto: only re-queue if at least one daily budget is positive
+                try {
+                    $apDaily  = (float) AutopilotSetting::where('id', 1)->value('daily_budget_usd');
+                    $aiDaily  = (float) SeoAiSetting::where('id', 1)->value('daily_limit_usd');
+                } catch (\Throwable) {
+                    $apDaily = $aiDaily = 0.0;
+                }
+                if ($apDaily <= 0 && $aiDaily <= 0) {
+                    Log::info("GenerateProductSeoJob: no daily budget configured — dropping auto job [product #{$this->productId}]");
+                    $this->delete();
+                    return;
+                }
+            }
+
+            // Re-queue for start of next day (manual always; auto if daily budget positive)
             $this->delete();
-            static::dispatch($this->productId, $this->overwritePublished, $this->batchId)
+            static::dispatch($this->productId, $this->overwritePublished, $this->batchId, $this->source)
                 ->delay(now()->addDay()->startOfDay()->addMinutes(rand(1, 60)));
         } catch (\Throwable $e) {
-            Log::error("GenerateProductSeoJob failed: product #{$this->productId}", ['error' => $e->getMessage()]);
+            Log::error("GenerateProductSeoJob failed [product #{$this->productId}]", ['error' => $e->getMessage()]);
             $this->updateBatch('error');
             $this->fail($e);
         }
