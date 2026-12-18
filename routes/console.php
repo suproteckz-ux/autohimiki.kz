@@ -175,6 +175,29 @@ Schedule::command('gsc:sync-incremental')
         Log::error('SEO: GSC инкрементальный синк завершился с ошибкой');
     });
 
+// ── GSC: восстановление зависших логов (ежечасно) ────────────
+// Переводит status=running → interrupted для логов, превысивших
+// тип-зависимый TTL (размерные задания: 510 с; batch: 7200 с).
+Schedule::command('gsc:recover-stale-logs')
+    ->hourly()
+    ->name('seo:gsc-recover-stale-logs')
+    ->withoutOverlapping(5)
+    ->onFailure(function () {
+        Log::warning('SEO: gsc:recover-stale-logs завершился с ошибкой');
+    });
+
+// ── SEO: первичная генерация для новых товаров (01:00 UTC) ────
+// Находит активные товары без meta_title и ставит задания в очередь.
+// Товары в наличии получают приоритет. Задания дедуплицируются
+// через GenerateProductSeoJob::uniqueId(). Бюджет контролируется внутри задания.
+Schedule::command('seo:seed-new-products', ['--limit=50'])
+    ->dailyAt('01:00')
+    ->name('seo:seed-new-products')
+    ->withoutOverlapping(30)
+    ->onFailure(function () {
+        Log::warning('SEO: seo:seed-new-products завершился с ошибкой');
+    });
+
 // ── Обработчик очереди (каждую минуту, всегда, shared-hosting safe) ──
 // Нужен для: SyncGscDataJob, GenerateAutopilotReportJob, RunAutopilotCycleJob
 // --stop-when-empty: выходит когда очередь пуста

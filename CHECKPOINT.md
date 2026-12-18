@@ -1,29 +1,119 @@
-# CHECKPOINT — AH-SEO-04: Качество AI, EffectivenessMonitor, Автопилот
+# CHECKPOINT — AH-SEO-04 / AH-SEO-04.1: Качество AI, EffectivenessMonitor, Автопилот, Pre-Deploy
 **Дата:** 2026-12-18
 **Branch:** main
 **Базовый коммит:** 2375a3d (AH-SEO-03.2, 140 тестов)
-**Статус:** ✅ Все P0/P1 исправлены. Тесты в работе. Готово к Deploy.
+**Статус:** ✅ AH-SEO-04 + AH-SEO-04.1 завершены. Ожидаем разрешения владельца на Deploy.
 
 ---
 
-## PHPUnit — фактические результаты
+## PHPUnit — фактические результаты (AH-SEO-04.1)
 
 ```
 php artisan test
 
-Tests:    44 failed, 579 passed (7680 assertions)
-Duration: 81s
+Tests:    44 failed, 595 passed (7756 assertions)
+Duration: 82s
 
-Новые тесты AH-SEO-04 (SeoAh04RegressionTest): 10/10 ✅
-Базовый уровень (AH-SEO-03.2): 575 passed.
-AH-SEO-04: +4 теста прошло дополнительно.
+SeoAh04RegressionTest  (AH-SEO-04):   10/10 ✅
+SeoAh041RegressionTest (AH-SEO-04.1): 16/16 ✅
+Итого новых тестов добавлено: +26 (от AH-SEO-03.2 baseline).
 
-44 existing failures — все pre-existing, не связаны с AH-SEO-04:
+44 existing failures — все pre-existing (подтверждено в AH-SEO-03.2 CHECKPOINT):
   - KaspiForceRefreshApiTest (GD extension not installed)
   - KaspiGalleryRegressionTest (GD extension not installed)
   - OzonExportTest (pre-existing)
   - PublicPagesSmokeTest (pre-existing)
 ```
+
+---
+
+## AH-SEO-04.1 — Выполненные работы
+
+### §2 · GSC hung-log recovery: type-aware thresholds
+
+**Проблема:** `markStaleSyncLogs` использовал единый `LOCK_TTL=7200s` для всех типов.
+Dimension jobs (`page_stats`, `query_stats`, `page_query`, `daily`, `country`, `device`)
+имеют `JOB_LOCK_TTL=330s` — зависшие логи не выявлялись часами.
+
+**Исправление:** `app/Services/Gsc/GscSyncService.php`
+- Добавлены `DIMENSION_TYPES` и `DIM_STALE_TTL = JOB_LOCK_TTL + 180 = 510s`
+- Два раздельных UPDATE: dimension types → 510s, batch types → 7200s
+
+**Команда:** `app/Console/Commands/GscRecoverStaleLogs.php`
+- `gsc:recover-stale-logs {--setting-id=} {--dry-run}`
+- Поддержка dry-run для безопасного аудита
+
+**Scheduler:** `routes/console.php` — `->hourly()->withoutOverlapping(5)`
+
+**Тесты (SeoAh041RegressionTest):**
+- `test_dimension_job_logs_are_marked_interrupted_after_510_seconds` ✅
+- `test_batch_type_logs_use_long_7200s_threshold_not_dim_threshold` ✅
+- `test_all_six_dimension_types_use_short_threshold` ✅
+- `test_recover_stale_logs_command_marks_hung_logs_and_reports_count` ✅
+- `test_recover_stale_logs_dry_run_does_not_update_db` ✅
+
+---
+
+### §3 · Новые товары без SEO: seo:seed-new-products
+
+**Решение:** Новая команда `app/Console/Commands/SeoSeedNewProducts.php`
+- Выбирает активные товары с `meta_title IS NULL OR ''`
+- Сортировка: `in_stock DESC, id DESC` (товары в наличии получают приоритет)
+- Диспатчит `GenerateProductSeoJob($productId, overwritePublished: false)`
+- Дедупликация через `uniqueId()` самого Job
+- `{--limit=50}` и `{--dry-run}` флаги
+
+**Scheduler:** `routes/console.php` — `->dailyAt('01:00')` (до автопилота в 03:00)
+
+**Тесты:**
+- `test_seed_new_products_dispatches_jobs_for_products_with_empty_meta_title` ✅
+- `test_seed_new_products_dry_run_does_not_dispatch_jobs` ✅
+- `test_seed_new_products_instock_products_listed_before_oos` ✅
+
+---
+
+### §4 · Защита SEO при обновлениях из 1С
+
+**Аудит:** `PriceStockUpdater::planRow()['after']` содержит ТОЛЬКО `price`, `quantity`, `in_stock`.
+SEO-поля (`meta_title`, `meta_description`, `h1`, `seo_text`) никогда не обновляются ни через
+`processChunk`, ни через `applyMissing`.
+
+**Тесты:**
+- `test_onec_price_update_does_not_touch_seo_fields` ✅
+- `test_onec_in_stock_zero_does_not_erase_seo` ✅
+- `test_onec_planrow_after_contains_only_commercial_fields` ✅
+
+---
+
+### §5 · Автопилот lifecycle: pre-analysis
+
+**Проверено:** `SeoOpportunityAnalyzer::loadRecentlyChanged()` фильтрует страницы с
+`status=published` и `published_at >= now()->subDays(min_days_between_changes)`.
+`auto_publish` и `is_enabled` — независимые флаги в `AutopilotSetting`.
+
+**Тесты:**
+- `test_autopilot_pre_analysis_excludes_recently_changed_pages` ✅
+- `test_autopilot_auto_publish_flag_distinct_from_is_enabled` ✅
+
+---
+
+### §6 · ZIP-отчёт: полнота и корректность MANIFEST.json
+
+**Проверено:** `WeeklyReportExporter::generate()` создаёт ровно 20 файлов.
+`AI_USAGE.csv` имеет `scope='period'` и `complete=true` даже при 0 вызовов AI.
+В архиве нет секретов (ключей API, паролей).
+
+**Тесты:**
+- `test_zip_report_contains_all_20_expected_files` ✅
+- `test_zip_manifest_has_correct_period_and_ai_usage_scope` ✅
+- `test_zip_manifest_no_api_key_or_secrets_in_archive` ✅
+
+---
+
+### §7 · .gitkeep файлы восстановлены
+
+`storage/framework/cache/.gitkeep`, `storage/framework/testing/.gitkeep`,
+`storage/framework/views/.gitkeep` — восстановлены после случайного удаления.
 
 ---
 

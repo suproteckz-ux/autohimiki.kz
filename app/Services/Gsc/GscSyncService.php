@@ -248,22 +248,45 @@ class GscSyncService
         return $updated;
     }
 
+    // Dimension job types that run in queue with JOB_LOCK_TTL (330 s).
+    // A killed job leaves its log status=running; use a shorter threshold so
+    // the stale record is caught within 2 retries (~720 s) instead of 7200 s.
+    private const DIMENSION_TYPES = ['page_stats', 'query_stats', 'page_query', 'daily', 'country', 'device'];
+
+    // Stale threshold for dimension jobs: JOB_LOCK_TTL + 180 s safety margin.
+    private const DIM_STALE_TTL = self::JOB_LOCK_TTL + 180; // 330 + 180 = 510 s
+
     /**
-     * Mark any "running" sync logs older than LOCK_TTL as "interrupted".
-     * Call at the start of each sync to clean up logs left behind by OOM/timeout crashes.
-     * Returns the number of logs marked.
+     * Mark "running" sync logs that have exceeded their type-appropriate timeout as "interrupted".
+     * Dimension jobs (page_stats, query_stats, page_query, daily, country, device) use
+     * DIM_STALE_TTL (510 s); initial/incremental batch syncs use LOCK_TTL (7200 s).
+     * Returns the total number of logs marked.
      */
     public function markStaleSyncLogs(GscSetting $setting): int
     {
-        return DB::table('gsc_sync_logs')
+        $base = DB::table('gsc_sync_logs')
             ->where('gsc_setting_id', $setting->id)
-            ->where('status', 'running')
+            ->where('status', 'running');
+
+        $dimCount = (clone $base)
+            ->whereIn('type', self::DIMENSION_TYPES)
+            ->where('started_at', '<', now()->subSeconds(self::DIM_STALE_TTL))
+            ->update([
+                'status'        => 'interrupted',
+                'completed_at'  => now(),
+                'error_message' => 'Прервано (задание не завершилось за ' . self::DIM_STALE_TTL . ' с — OOM или timeout очереди)',
+            ]);
+
+        $batchCount = (clone $base)
+            ->whereNotIn('type', self::DIMENSION_TYPES)
             ->where('started_at', '<', now()->subSeconds(self::LOCK_TTL))
             ->update([
                 'status'        => 'interrupted',
                 'completed_at'  => now(),
                 'error_message' => 'Прервано (процесс не завершился за ' . self::LOCK_TTL . ' с — OOM или timeout)',
             ]);
+
+        return $dimCount + $batchCount;
     }
 
     // ─── Checkpoint key helpers ────────────────────────────────────────
