@@ -3,6 +3,45 @@
 @section('title', $post->meta_title ?? $post->title)
 @section('description', $post->meta_description ?? '')
 
+@section('canonical')
+<link rel="canonical" href="{{ url('/blog/' . $post->slug) }}">
+@endsection
+
+@section('breadcrumbs')
+<x-ui.breadcrumbs :items="[
+    ['url' => url('/'),     'label' => 'Главная'],
+    ['url' => url('/blog'), 'label' => 'Блог'],
+    ['label' => $post->h1 ?? $post->title],
+]"/>
+@endsection
+
+@section('schema')
+@php
+    $articleSchema = [
+        '@context'         => 'https://schema.org',
+        '@type'            => 'Article',
+        'headline'         => $post->h1 ?? $post->title,
+        'description'      => $post->meta_description ?? '',
+        'datePublished'    => $post->published_at?->toAtomString(),
+        'dateModified'     => $post->updated_at?->toAtomString() ?? $post->published_at?->toAtomString(),
+        'url'              => url('/blog/' . $post->slug),
+        'author'           => ['@type' => 'Organization', 'name' => 'Autohimiki.kz'],
+        'publisher'        => [
+            '@type' => 'Organization',
+            'name'  => 'Autohimiki.kz',
+            'url'   => url('/'),
+        ],
+        'inLanguage'       => 'ru-KZ',
+    ];
+    if ($post->cover_image) {
+        $articleSchema['image'] = asset('storage/' . $post->cover_image);
+    }
+@endphp
+<script type="application/ld+json">
+{!! json_encode($articleSchema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_THROW_ON_ERROR) !!}
+</script>
+@endsection
+
 @section('content')
 <article class="container mx-auto px-4 py-8 max-w-4xl">
     <h1 class="text-3xl font-bold mb-4">{{ $post->h1 ?? $post->title }}</h1>

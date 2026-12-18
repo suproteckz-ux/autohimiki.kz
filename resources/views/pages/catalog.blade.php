@@ -1,6 +1,7 @@
 @extends('layouts.app')
 
 @section('title', 'Каталог автохимии и автокосметики в Алматы | Autohimiki.kz')
+@section('description', 'Каталог автохимии и автокосметики в Алматы. Уход за автомобилем, защитные покрытия, детейлинг — широкий выбор товаров с доставкой по Казахстану.')
 @section('canonical')
 <link rel="canonical" href="{{ $canonical }}">
 @endsection

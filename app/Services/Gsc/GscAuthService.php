@@ -13,7 +13,8 @@ use Illuminate\Support\Facades\Http;
 class GscAuthService
 {
     private const TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
-    private const SCOPE          = 'https://www.googleapis.com/auth/webmasters.readonly';
+    // AH-SEO-06: upgraded from webmasters.readonly to allow sitemap submission
+    private const SCOPE          = 'https://www.googleapis.com/auth/webmasters';
     private const GRANT_TYPE     = 'urn:ietf:params:oauth:grant-type:jwt-bearer';
 
     public function getAccessToken(GscSetting $setting): string
@@ -23,6 +24,11 @@ class GscAuthService
         return Cache::remember($cacheKey, 3300, function () use ($setting) {
             return $this->fetchFreshToken($setting);
         });
+    }
+
+    public function clearCachedToken(GscSetting $setting): void
+    {
+        Cache::forget('gsc_access_token_' . $setting->id);
     }
 
     private function fetchFreshToken(GscSetting $setting): string

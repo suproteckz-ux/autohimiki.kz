@@ -96,12 +96,23 @@ Schedule::call(function () {
   ->name('cache:warmup-homepage')
   ->withoutOverlapping();
 
-// ── Сброс кэша sitemap ────────────────────────────────────────
-Schedule::call(function () {
-    \App\Services\CacheService::forgetSitemap();
-})->dailyAt('04:00')
-  ->name('sitemap:refresh')
-  ->withoutOverlapping();
+// ── Сброс кэша sitemap (AH-SEO-06) ───────────────────────────
+Schedule::command('sitemap:refresh')
+    ->dailyAt('04:00')
+    ->name('sitemap:refresh')
+    ->withoutOverlapping()
+    ->onFailure(function () {
+        Log::warning('SEO: sitemap:refresh завершился с ошибкой');
+    });
+
+// ── GSC: отправка sitemap (AH-SEO-06) ────────────────────────
+Schedule::command('gsc:submit-sitemap')
+    ->weeklyOn(1, '04:30') // каждый понедельник 04:30 — после refresh
+    ->name('seo:gsc-submit-sitemap')
+    ->withoutOverlapping()
+    ->onFailure(function () {
+        Log::warning('SEO: gsc:submit-sitemap завершился с ошибкой');
+    });
 
 // ── Очистка файлов импорта старше 30 дней ────────────────────
 Schedule::call(function () {

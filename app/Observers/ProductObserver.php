@@ -3,8 +3,10 @@
 namespace App\Observers;
 
 use App\Models\Product;
+use App\Services\CacheService;
 use App\Services\ProductUrls\ProductSlugAllocator;
 use App\Services\ProductUrls\ProductUrlMigration;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -81,7 +83,14 @@ class ProductObserver
             if ($product->wasRecentlyCreated
                 || $product->wasChanged(['quantity', 'in_stock', 'is_active', 'is_hit', 'is_new', 'main_image', 'main_image_webp'])
             ) {
-                \App\Services\CacheService::forgetProductContent();
+                CacheService::forgetProductContent();
+            }
+            // Invalidate sitemap when SEO fields or visibility change
+            if ($product->wasRecentlyCreated
+                || $product->wasChanged(['meta_title', 'meta_description', 'h1', 'is_active', 'slug'])
+            ) {
+                Cache::forget(CacheService::KEY_SITEMAP_PRODUCTS);
+                Cache::forget(CacheService::KEY_SITEMAP_INDEX);
             }
         });
     }
@@ -90,7 +99,9 @@ class ProductObserver
     {
         DB::afterCommit(function () {
             ProductUrlMigration::invalidate();
-            \App\Services\CacheService::forgetProductContent();
+            CacheService::forgetProductContent();
+            Cache::forget(CacheService::KEY_SITEMAP_PRODUCTS);
+            Cache::forget(CacheService::KEY_SITEMAP_INDEX);
         });
     }
 }

@@ -85,51 +85,35 @@ Route::get('/sitemap-seo-pages.xml',    [SitemapController::class, 'seoPages']);
 Route::get('/sitemap-seo-filters.xml',  [SitemapController::class, 'seoFilters']);
 
 // ── Robots.txt ────────────────────────────────────────────────────
-// ИСПРАВЛЕНИЕ SEO-1:
-// Ранее генерировался через Blade-шаблон → {{ config('app.url') }} экранировался
-// в &amp; если URL содержит спецсимволы → битая ссылка в robots.txt.
-// Теперь генерируется строкой напрямую — без Blade, без экранирования.
+// AH-SEO-06: единая группа User-agent: * — устраняет проблему обхода
+// запретов Googlebot и Yandex через собственные группы без Disallow.
+// Параметры фильтров блокируются через /*?*param=* (любая позиция в query).
 Route::get('/robots.txt', function () {
     $appUrl = config('app.url');
 
     $lines = [
         'User-agent: *',
         '',
-        '# Закрытые разделы',
+        '# Закрытые технические разделы',
         'Disallow: /admin',
         'Disallow: /admin/',
         'Disallow: /lead',
         'Disallow: /health',
         'Disallow: /livewire/',
         'Disallow: /_ignition/',
+        'Disallow: /checkout',
         '',
         '# Поиск — noindex + закрыт',
         'Disallow: /search',
-        'Disallow: /search?*',
         '',
-        '# GET-параметры фильтров (создают дубли)',
-        'Disallow: /*?brand=*',
-        'Disallow: /*?price_min=*',
-        'Disallow: /*?price_max=*',
-        'Disallow: /*?in_stock=*',
-        'Disallow: /*?sort=*',
+        '# GET-параметры фильтров (любая позиция в query string)',
+        '# Canonical задаётся в HTML — Disallow не удаляет из индекса',
+        'Disallow: /*?*brand=*',
+        'Disallow: /*?*price_min=*',
+        'Disallow: /*?*price_max=*',
+        'Disallow: /*?*in_stock=*',
+        'Disallow: /*?*sort=*',
         '',
-        '# Разрешаем',
-        'Allow: /catalog/',
-        'Allow: /product/',
-        'Allow: /brand/',
-        'Allow: /blog/',
-        'Allow: /sitemap*.xml',
-        '',
-        "Sitemap: {$appUrl}/sitemap.xml",
-        '',
-        '# Задержка для Яндекс',
-        'User-agent: Yandex',
-        'Crawl-delay: 1',
-        "Sitemap: {$appUrl}/sitemap.xml",
-        '',
-        'User-agent: Googlebot',
-        'Crawl-delay: 0',
         "Sitemap: {$appUrl}/sitemap.xml",
     ];
 

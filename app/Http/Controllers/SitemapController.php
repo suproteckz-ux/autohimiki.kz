@@ -34,25 +34,23 @@ class SitemapController extends Controller
     public function index(): Response
     {
         $xml = Cache::remember('sitemap.index', self::TTL, function () {
-            $files = [
-                'sitemap-categories.xml',
-                'sitemap-products.xml',
-                'sitemap-brands.xml',
-                'sitemap-seo-pages.xml',
-                'sitemap-seo-filters.xml',
-                'sitemap-blog.xml',
+            // AH-SEO-06: per-child lastmod so each sitemap reflects its own content date
+            $fileDates = [
+                'sitemap-categories.xml'  => $this->childLastmod('categories'),
+                'sitemap-products.xml'    => $this->childLastmod('products'),
+                'sitemap-brands.xml'      => $this->childLastmod('brands'),
+                'sitemap-seo-pages.xml'   => $this->childLastmod('seo_pages'),
+                'sitemap-seo-filters.xml' => $this->childLastmod('seo_filters'),
+                'sitemap-blog.xml'        => $this->childLastmod('blog'),
             ];
 
-            // SEO-2: реальная дата последнего изменения, не now()
-            $lastUpdated = $this->getLastUpdated();
-
             $items = '';
-            foreach ($files as $file) {
+            foreach ($fileDates as $file => $lastmod) {
                 $items .= sprintf(
                     '<sitemap><loc>%s/%s</loc><lastmod>%s</lastmod></sitemap>',
                     $this->escapeXml(config('app.url')),
                     $file,
-                    $lastUpdated->toAtomString()
+                    $lastmod->toAtomString()
                 );
             }
 
@@ -290,6 +288,34 @@ class SitemapController extends Controller
     private function escapeXml(string $value): string
     {
         return htmlspecialchars($value, ENT_XML1 | ENT_QUOTES, 'UTF-8');
+    }
+
+    /**
+     * AH-SEO-06: per-child lastmod for the sitemap index.
+     * Maps each child sitemap filename to the latest content date of its data source.
+     */
+    private function childLastmod(string $type): Carbon
+    {
+        $raw = match ($type) {
+            'categories'  => Category::active()->max('updated_at'),
+            'products'    => Product::active()->max('updated_at'),
+            'brands'      => Brand::active()->max('updated_at'),
+            'seo_filters' => \Illuminate\Support\Facades\DB::table('seo_filters')
+                ->where('is_indexed', 1)->max('updated_at'),
+            'blog'        => BlogPost::active()->max('updated_at'),
+            'seo_pages'   => (function () {
+                $dates = array_filter([
+                    Product::active()->max('updated_at'),
+                    BlogPost::active()->max('updated_at'),
+                    \Illuminate\Support\Facades\DB::table('seo_pages')
+                        ->where('is_active', 1)->max('updated_at'),
+                ]);
+                return $dates ? max($dates) : null;
+            })(),
+            default => null,
+        };
+
+        return $raw ? Carbon::parse($raw) : now()->subDay();
     }
 
     /**

@@ -417,6 +417,7 @@ class SeoGenerationService
                 'meta_description' => $draft->meta_description,
                 'h1'               => $draft->h1,
                 'seo_text'         => $draft->seo_text ?: $current?->seo_text,
+                'updated_at'       => now(),
             ]);
 
             $draft->update([
@@ -445,6 +446,9 @@ class SeoGenerationService
             }
         });
 
+        Cache::forget('sitemap.products');
+        Cache::forget('sitemap.index');
+
         return $draft->fresh();
     }
 
@@ -470,6 +474,7 @@ class SeoGenerationService
                 'meta_description' => $draft->meta_description,
                 'h1'               => $draft->h1,
                 'seo_text_top'     => $draft->seo_text ?: $current?->seo_text_top,
+                'updated_at'       => now(),
             ]);
 
             $draft->update([
@@ -496,6 +501,9 @@ class SeoGenerationService
                 );
             }
         });
+
+        Cache::forget('sitemap.categories');
+        Cache::forget('sitemap.index');
 
         return $draft->fresh();
     }

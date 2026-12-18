@@ -68,6 +68,25 @@ class GscApiClient
     }
 
     /**
+     * Submit (or re-submit) a sitemap feed to Google Search Console.
+     * Requires the webmasters (read-write) OAuth scope.
+     */
+    public function submitSitemap(GscSetting $setting, string $sitemapUrl): void
+    {
+        $token   = $this->auth->getAccessToken($setting);
+        $siteUrl = rawurlencode($setting->site_url);
+        $feedUrl = rawurlencode($sitemapUrl);
+
+        $this->requestWithRetry(
+            fn () => Http::withToken($token)
+                ->connectTimeout(10)
+                ->timeout(20)
+                ->put(self::BASE_URL . "/sites/{$siteUrl}/sitemaps/{$feedUrl}", []),
+            'sitemaps/submit'
+        );
+    }
+
+    /**
      * Inspect a single URL via the URL Inspection API.
      */
     public function inspectUrl(GscSetting $setting, string $pageUrl): array
