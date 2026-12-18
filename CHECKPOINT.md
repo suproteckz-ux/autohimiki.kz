@@ -1,28 +1,43 @@
-# CHECKPOINT — AH-SEO-05: SEO-качество, исправления UI, массовая генерация
+# CHECKPOINT — AH-SEO-06: Технический SEO
 
 **Дата:** 2026-12-18
 **Branch:** main
-**Базовый коммит:** b33ce349 (AH-SEO-04.2, 615 тестов)
-**HEAD на origin/main:** `c3c48fe`
-**Статус:** ✅ AH-SEO-05 + AH-SEO-05.1 завершены. Ожидаем Deploy от владельца.
+**HEAD:** `808b144`
+**Статус:** ✅ AH-SEO-06 завершён. Ожидаем Deploy от владельца.
 
 ---
 
-## PHPUnit — фактические результаты (AH-SEO-05 + AH-SEO-05.1)
+## PHPUnit — фактические результаты (AH-SEO-06)
 
 ```
 php artisan test
 
+Tests:    46 failed, 653 passed (7862 assertions)
+Duration: 155s
+
+SeoAh06RegressionTest (AH-SEO-06): 23/23 ✅
+  - §2: robots.txt (single UA group, wildcard filter params)
+  - §3: sitemap index per-child lastmod
+  - §4: updated_at на SEO publish
+  - §5: cache invalidation на publish
+  - §6: SitemapRefreshJob (uniqueId, 5-min window)
+  - §7: GSC scope = webmasters, submitSitemap(), clearCachedToken()
+  - §8: ProductObserver sitemap cache invalidation
+  - §11: SeoTechLog.record()
+  - §12: GscSubmitSitemapJob dispatch
+Итого новых тестов: +23 (от AH-SEO-05 baseline 676).
+
+46 failures — все pre-existing (40 KaspiForce GD ext / 1 KaspiGallery / 1 Ozon / 4 PublicPagesSmoke).
+Нулевых новых регрессий.
+```
+
+---
+
+## Предыдущий результат AH-SEO-05
+
+```
 Tests:    44 failed, 632 passed (7825 assertions)
-Duration: 82s
-
-SeoAh05RegressionTest (AH-SEO-05 + AH-SEO-05.1): 17/17 ✅
-  - 14 тестов (AH-SEO-05): SeoQualityValidator, GenerateCategorySeoJob, batch, brand extraction
-  - 3 теста  (AH-SEO-05.1): low_quality filter, brand extraction read-only guarantee
-Итого новых тестов: +17 (от AH-SEO-04.2 baseline 615).
-
-44 existing failures — все pre-existing (gsc_settings / GD extension / Ozon / PublicPagesSmoke).
-Нулевых новых регрессий в обоих коммитах.
+SeoAh05RegressionTest: 17/17 ✅
 ```
 
 ---
