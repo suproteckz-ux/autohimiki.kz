@@ -1,3 +1,125 @@
+# CHECKPOINT — AH-SEO-05: SEO-качество, исправления UI, массовая генерация
+
+**Дата:** 2026-12-18
+**Branch:** main
+**Базовый коммит:** b33ce349 (AH-SEO-04.2, 615 тестов)
+**Статус:** ✅ AH-SEO-05 Этапы 1–3 завершены. Ожидаем разрешения владельца на Deploy.
+
+---
+
+## PHPUnit — фактические результаты (AH-SEO-05)
+
+```
+php artisan test
+
+Tests:    44 failed, 629 passed (7818 assertions)
+Duration: 90s
+
+SeoAh05RegressionTest (AH-SEO-05): 14/14 ✅
+Итого новых тестов: +14 (от AH-SEO-04.2 baseline 615).
+
+44 existing failures — все pre-existing (gsc_settings / GD extension / Ozon / PublicPagesSmoke).
+```
+
+---
+
+## AH-SEO-05 — Выполненные работы
+
+### §7 · Исправления UI/функциональности
+
+**§7.1 · Обрезка черновиков в Filament (Fix)**
+- `app/Filament/Resources/SeoProductResource.php`: убран `mb_substr(..., 0, 120)`.
+  Черновик теперь показывается полностью — Meta Title, Meta Description, H1, SEO-текст
+  в отдельных блоках с подсчётом символов.
+
+**§7.2 · SERP-превью показывает черновик, а не live-значения (Fix)**
+- SERP-превью в `SeoProductResource` теперь проверяет наличие `status='draft'` черновика
+  и использует его значения; показывает amber-бейдж «⚠ Черновик (не опубликован)».
+
+**§7.3 · strlen→mb_strlen в подсчёте символов (Fix)**
+- `app/Filament/Traits/HasSeoFields.php`: все `strlen()` заменены на `mb_strlen()`.
+  Кириллица больше не считается по байтам (2 байта/символ → вдвое меньше реального числа).
+
+**§7.5 · Bulk action передаёт source='manual' (Fix)**
+- `SeoProductResource`: `GenerateProductSeoJob::dispatch(..., source: 'manual')`.
+
+**§7.8 · SEO-текст отображается на странице товара (Fix)**
+- `resources/views/pages/product.blade.php`: добавлен блок `@if($product->seo_text)`.
+
+**§7.10 · CollectionPage + ItemList JSON-LD на странице категории (Fix)**
+- `resources/views/pages/category.blade.php`: добавлен structured data schema.org/CollectionPage
+  с вложенным ItemList (до 20 позиций).
+
+---
+
+### §8 · Новый сервис валидации качества SEO
+
+**`app/Services/Seo/SeoQualityValidator.php`** (СОЗДАН)
+- **Blocking errors:** пустые обязательные поля, title <15 симв., внутренние коды (РТ-XXXXX)
+- **Warnings:** длина вне рекомендуемого диапазона, title===h1, шаблонные фразы
+  («откройте для себя», «широкий выбор» и др.), неподтверждённые утверждения,
+  повтор ключевых слов >4 раз
+- Используется в `SeoGenerationService` для обоих типов (product + category)
+
+---
+
+### §4 · Улучшенный контекст генерации
+
+**`app/Services/Seo/SeoGenerationService.php`**
+- Выборка образцов категории: 8→12 товаров, фильтр `is_active=true`, сортировка по `in_stock`
+- Новый метод `extractBrandsFromCategoryProducts()`: когда структурированных брендов <3,
+  сканирует названия товаров по словарю из `cache('seo:brand-names')`
+- Бренд «No brand» отфильтрован из выборки брендов
+
+---
+
+### §5·§6 · Новые системные промпты (PROMPT_VERSION 4.0)
+
+**`app/Services/Seo/OpenAiSeoProvider.php`**
+- `PROMPT_VERSION` 3.0 → 4.0
+- **Товары:** title 45–65 симв.; запрет шаблонных фраз и кодов вида РТ-XXXXX; конкретные примеры
+- **Категории:** компактный editorial_description 80–150 слов; реальные бренды/типы товаров
+
+---
+
+### §9 · Массовая генерация
+
+**`app/Jobs/GenerateCategorySeoJob.php`** (СОЗДАН)
+- Аналог `GenerateProductSeoJob` для категорий
+- Уважает batch cancel/pause; пропускает complete+published (если !overwritePublished)
+- `BudgetLimitException` → `delete()` без повтора
+- `uniqueId()` = `seo-generate-category-{id}`
+
+**`app/Filament/Resources/SeoGenerationBatchResource/Pages/ListSeoGenerationBatches.php`** (ПЕРЕЗАПИСАН)
+- Новый header Action «Новое задание» с модальным окном:
+  - Тип: товары / категории
+  - Охват: без SEO / частичное / все активные / по категории
+  - Пилотный режим (10 тов. / 5 кат. → пауза для ревью)
+  - Live-оценка количества и стоимости
+- Создаёт `SeoGenerationBatch` и диспатчит GenerateProductSeoJob / GenerateCategorySeoJob
+
+---
+
+### Миграции (ожидают Deploy)
+
+Новых миграций в AH-SEO-05 нет.
+
+---
+
+## Команды после Deploy (выполняет владелец)
+
+```bash
+php artisan migrate          # если будут новые миграции в будущих версиях
+php artisan cache:clear
+php artisan config:clear
+php artisan view:clear
+php artisan queue:restart
+```
+
+SEO-генерацию НЕ запускать — владелец выполняет её вручную через Filament UI.
+
+---
+
 # CHECKPOINT — AH-SEO-04 / AH-SEO-04.1 / AH-SEO-04.2: Качество AI, EffectivenessMonitor, Автопилот, Pre-Deploy, Unified Automation Control
 **Дата:** 2026-12-18
 **Branch:** main

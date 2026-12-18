@@ -203,4 +203,37 @@
 
 @section('schema')
 <x-schema.breadcrumbs :items="$breadcrumbs ?? []"/>
+@php
+    $schemaItems = [];
+    foreach ($products->take(20) as $i => $p) {
+        $item = [
+            '@type'    => 'ListItem',
+            'position' => $i + 1,
+            'url'      => rtrim(config('app.url'), '/') . '/product/' . $p->slug,
+            'name'     => $p->name,
+        ];
+        if (!empty($p->main_image)) {
+            $item['image'] = asset('storage/' . ($p->main_image_webp ?? $p->main_image));
+        }
+        $schemaItems[] = $item;
+    }
+    $collectionSchema = [
+        '@context'    => 'https://schema.org',
+        '@type'       => 'CollectionPage',
+        'name'        => $seoH1Text,
+        'description' => $seoDesc,
+        'url'         => $canonical,
+        'mainEntity'  => [
+            '@type'           => 'ItemList',
+            'name'            => $seoH1Text,
+            'numberOfItems'   => $products->total(),
+            'itemListElement' => $schemaItems,
+        ],
+    ];
+@endphp
+@if(!empty($schemaItems))
+<script type="application/ld+json">
+{!! json_encode($collectionSchema, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_AMP | JSON_THROW_ON_ERROR) !!}
+</script>
+@endif
 @endsection

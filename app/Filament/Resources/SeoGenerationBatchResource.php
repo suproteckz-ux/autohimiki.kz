@@ -166,5 +166,5 @@ class SeoGenerationBatchResource extends Resource
         ];
     }
 
-    public static function canCreate(): bool { return false; }
+    public static function canCreate(): bool { return false; } // creation via header action on ListSeoGenerationBatches
 }

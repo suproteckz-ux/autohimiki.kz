@@ -138,21 +138,42 @@ class SeoProductResource extends Resource
                                 default     => '<span class="text-gray-500 dark:text-gray-400">' . e($draft->status) . '</span>',
                             };
 
-                            $rows = [
-                                ['Meta Title',       $draft->meta_title ?? '—'],
-                                ['Meta Description', $draft->meta_description ?? '—'],
-                                ['H1',               $draft->h1 ?? '—'],
-                                ['AI модель',        $draft->ai_model ?? '—'],
-                                ['Создан',           $draft->created_at?->format('d.m.Y H:i') ?? '—'],
+                            $html = '<div class="mb-3">' . $status . '</div>';
+
+                            $titleLen = mb_strlen($draft->meta_title ?? '');
+                            $descLen  = mb_strlen($draft->meta_description ?? '');
+
+                            $fields = [
+                                ['Meta Title',       $draft->meta_title,       $titleLen . ' симв.' . ($titleLen > 70 ? ' ⚠' : '')],
+                                ['Meta Description', $draft->meta_description, $descLen . ' симв.'  . ($descLen > 160 ? ' ⚠' : '')],
+                                ['H1',               $draft->h1,               null],
                             ];
 
-                            $html = '<div class="mb-2">' . $status . '</div>';
-                            $html .= '<dl class="grid grid-cols-2 gap-x-6 gap-y-1 text-sm max-w-2xl">';
-                            foreach ($rows as [$label, $value]) {
-                                $html .= '<dt class="text-gray-500">' . e($label) . '</dt>'
-                                    . '<dd class="font-medium truncate">' . e(mb_substr((string) $value, 0, 120)) . '</dd>';
+                            $html .= '<div class="space-y-3 text-sm">';
+                            foreach ($fields as [$label, $value, $hint]) {
+                                $html .= '<div>'
+                                    . '<div class="text-gray-500 font-medium mb-0.5">' . e($label)
+                                    . ($hint ? '<span class="ml-2 text-xs font-normal text-gray-400">' . e($hint) . '</span>' : '')
+                                    . '</div>'
+                                    . '<div class="text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-800 rounded px-2 py-1 break-words">'
+                                    . e($value ?? '—')
+                                    . '</div></div>';
                             }
-                            $html .= '</dl>';
+
+                            if ($draft->seo_text) {
+                                $html .= '<div>'
+                                    . '<div class="text-gray-500 font-medium mb-0.5">SEO текст <span class="text-xs font-normal text-gray-400">' . mb_strlen($draft->seo_text) . ' симв.</span></div>'
+                                    . '<div class="text-gray-900 dark:text-gray-100 bg-gray-50 dark:bg-gray-800 rounded px-2 py-1 text-xs whitespace-pre-wrap max-h-40 overflow-y-auto">'
+                                    . e($draft->seo_text)
+                                    . '</div></div>';
+                            }
+
+                            $html .= '<div class="text-xs text-gray-400">'
+                                . 'AI: ' . e($draft->ai_model ?? '—')
+                                . ' · Создан: ' . e($draft->created_at?->format('d.m.Y H:i') ?? '—')
+                                . '</div>';
+
+                            $html .= '</div>';
 
                             if (!empty($draft->ai_warnings) && is_array($draft->ai_warnings)) {
                                 $warnings = array_values(array_filter($draft->ai_warnings));
@@ -180,16 +201,32 @@ class SeoProductResource extends Resource
                     Placeholder::make('serp_preview')
                         ->label('')
                         ->content(function ($record) {
-                            $title = $record?->meta_title ?: ($record?->name ?? 'Название товара');
-                            $desc  = $record?->meta_description ?? '';
-                            $slug  = $record?->slug ?? 'product';
-                            $url   = 'autohimiki.kz/product/' . e($slug);
+                            if (!$record?->id) {
+                                return new HtmlString('<span class="text-sm text-gray-400">Нет данных.</span>');
+                            }
+
+                            // Prefer unpublished draft values so the preview reflects what will be published
+                            $draft = SeoDraft::forEntity('product', (string) $record->id)
+                                ->where('status', 'draft')
+                                ->orderByDesc('created_at')
+                                ->first();
+
+                            $isDraft = (bool) $draft;
+                            $title   = $draft?->meta_title ?: ($record->meta_title ?: ($record->name ?? 'Название товара'));
+                            $desc    = $draft?->meta_description ?: ($record->meta_description ?? '');
+                            $slug    = $record->slug ?? 'product';
+                            $url     = 'autohimiki.kz/product/' . e($slug);
 
                             $titleTrunc = mb_strlen($title) > 70 ? mb_substr($title, 0, 67) . '…' : $title;
-                            $descTrunc  = mb_strlen($desc) > 160 ? mb_substr($desc, 0, 157) . '…' : $desc;
+                            $descTrunc  = mb_strlen($desc)  > 160 ? mb_substr($desc, 0, 157) . '…' : $desc;
+
+                            $badge = $isDraft
+                                ? '<div class="mb-2 text-xs text-amber-600 dark:text-amber-400 font-medium">⚠ Черновик (не опубликован) — превью отражает значения черновика</div>'
+                                : '';
 
                             return new HtmlString(
-                                '<div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 max-w-2xl font-sans">'
+                                $badge
+                                . '<div class="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 p-5 max-w-2xl font-sans">'
                                 . '<div class="text-xs text-green-700 dark:text-green-500 mb-1 truncate">' . $url . '</div>'
                                 . '<div class="text-blue-700 dark:text-blue-400 text-lg font-medium hover:underline cursor-default leading-snug">' . e($titleTrunc) . '</div>'
                                 . ($descTrunc
@@ -467,7 +504,7 @@ class SeoProductResource extends Resource
                     ->action(function ($records) {
                         $count = 0;
                         foreach ($records as $record) {
-                            GenerateProductSeoJob::dispatch($record->id, false);
+                            GenerateProductSeoJob::dispatch($record->id, overwritePublished: false, source: 'manual');
                             $count++;
                         }
                         Notification::make()

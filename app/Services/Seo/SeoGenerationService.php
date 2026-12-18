@@ -18,7 +18,10 @@ use Illuminate\Support\Facades\Log;
 
 class SeoGenerationService
 {
-    public function __construct(private SeoAiProvider $ai) {}
+    public function __construct(
+        private SeoAiProvider      $ai,
+        private SeoQualityValidator $validator = new SeoQualityValidator(),
+    ) {}
 
     /**
      * Generate and persist SEO draft for a single product by products.id.
@@ -138,7 +141,16 @@ class SeoGenerationService
 
         $warnings    = (array) ($result['warnings'] ?? []);
         $missingInfo = (array) ($result['missing_information'] ?? []);
-        $hasBlocking = $this->classifyBlockingWarning($warnings);
+
+        // Run quality validation on the generated fields
+        $validation  = $this->validator->validate([
+            'meta_title'       => $result['seo_title'],
+            'meta_description' => $result['meta_description'],
+            'h1'               => $result['h1'],
+            'seo_text'         => $result['editorial_description'] ?? null,
+        ], 'product');
+        $warnings    = array_merge($warnings, $validation['warnings'], $validation['errors']);
+        $hasBlocking = !empty($validation['errors']) || $this->classifyBlockingWarning($warnings);
 
         $draft = SeoDraft::updateOrCreate(
             ['entity_type' => 'product', 'entity_id' => (string) $productId],
@@ -214,25 +226,35 @@ class SeoGenerationService
 
         $productCount = DB::table('products')->where('category_id', $categoryId)->count();
 
-        // 8 representative in-stock product names for richer AI context
+        // Representative product names: mix of in-stock and variety for richer AI context
         $sampleProducts = DB::table('products')
             ->where('category_id', $categoryId)
+            ->where('is_active', true)
+            ->orderByDesc('in_stock')
             ->orderBy('price', 'asc')
-            ->limit(8)
+            ->limit(12)
             ->pluck('name')
             ->toArray();
 
-        // Top brands in this category
+        // Top structured brands
         $topBrands = DB::table('products as p')
             ->join('brands as b', 'b.id', '=', 'p.brand_id')
             ->where('p.category_id', $categoryId)
             ->whereNotNull('b.name')
             ->where('b.name', '!=', '')
+            ->where('b.name', '!=', 'No brand')
+            ->where('p.is_active', true)
             ->groupBy('b.id', 'b.name')
             ->orderByRaw('COUNT(*) DESC')
             ->limit(8)
             ->pluck('b.name')
             ->toArray();
+
+        // Also try to extract brand signals from product names when structured brands are sparse
+        if (count($topBrands) < 3) {
+            $extractedBrands = $this->extractBrandsFromCategoryProducts($categoryId);
+            $topBrands = array_values(array_unique(array_merge($topBrands, $extractedBrands)));
+        }
 
         // Price range for products in this category
         $priceStats = DB::table('products')
@@ -258,8 +280,8 @@ class SeoGenerationService
             'name'            => $category->name,
             'path'            => $path,
             'product_count'   => $productCount,
-            'sample_products' => $sampleProducts,
-            'top_brands'      => $topBrands,
+            'sample_products' => array_slice($sampleProducts, 0, 10),
+            'top_brands'      => array_slice($topBrands, 0, 8),
             'price_min_kzt'   => $priceStats?->min_price ? (int) $priceStats->min_price : null,
             'price_max_kzt'   => $priceStats?->max_price ? (int) $priceStats->max_price : null,
             'subcategories'   => $subcategories,
@@ -269,7 +291,15 @@ class SeoGenerationService
 
         $warnings    = (array) ($result['warnings'] ?? []);
         $missingInfo = (array) ($result['missing_information'] ?? []);
-        $hasBlocking = $this->classifyBlockingWarning($warnings);
+
+        $validation  = $this->validator->validate([
+            'meta_title'       => $result['seo_title'],
+            'meta_description' => $result['meta_description'],
+            'h1'               => $result['h1'],
+            'seo_text'         => $result['editorial_description'] ?? null,
+        ], 'category');
+        $warnings    = array_merge($warnings, $validation['warnings'], $validation['errors']);
+        $hasBlocking = !empty($validation['errors']) || $this->classifyBlockingWarning($warnings);
 
         $draft = SeoDraft::updateOrCreate(
             ['entity_type' => 'category', 'entity_id' => (string) $categoryId],
@@ -750,6 +780,47 @@ class SeoGenerationService
         } catch (\Throwable $e) {
             Log::info('SeoGenerationService: GSC data load skipped', ['product_id' => $productId, 'error' => $e->getMessage()]);
             return ['stats' => null, 'queries' => []];
+        }
+    }
+
+    /**
+     * Extract brand signals from product names in a category when structured brand_id is sparse.
+     * Uses the same brand dictionary as extractBrandFromText.
+     */
+    private function extractBrandsFromCategoryProducts(int $categoryId): array
+    {
+        try {
+            $brands = Cache::remember('seo:brand-names', 3600, fn () =>
+                DB::table('brands')
+                    ->whereNotNull('name')
+                    ->where('name', '!=', '')
+                    ->where('name', '!=', 'No brand')
+                    ->where(DB::raw('CHAR_LENGTH(name)'), '>=', 3)
+                    ->pluck('name')
+                    ->toArray()
+            );
+
+            $names = DB::table('products')
+                ->where('category_id', $categoryId)
+                ->where('is_active', true)
+                ->limit(50)
+                ->pluck('name')
+                ->toArray();
+
+            $found = [];
+            foreach ($brands as $brand) {
+                $escaped = preg_quote(mb_strtolower($brand), '/');
+                $pattern = '/(?<![a-zа-яёa-z0-9])' . $escaped . '(?![a-zа-яё0-9])/ui';
+                foreach ($names as $name) {
+                    if (preg_match($pattern, mb_strtolower($name))) {
+                        $found[] = $brand;
+                        break;
+                    }
+                }
+            }
+            return array_unique($found);
+        } catch (\Throwable) {
+            return [];
         }
     }
 
